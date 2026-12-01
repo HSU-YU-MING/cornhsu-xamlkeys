@@ -281,7 +281,7 @@ runs:
     - name: Upload SARIF
       if: ${{ always() && inputs.sarif == 'true' }}
       continue-on-error: true   # 無 Advanced Security 的私有 repo 會 403，不該紅掉整個 job
-      uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       with:
         sarif_file: ${{ runner.temp }}/xamlkeys.sarif
         # 同一個 run 用兩次時 code scanning 以 category 區分兩份分析（不給的話後一份蓋掉前一份）；預設名稱照舊不給
