@@ -27,7 +27,7 @@ public class FrozenContractTests
         // 加完要記得兩個 README 與 --help 也會被下面兩個案例檢查。
         "--baseline", "--config", "--dialect", "--exclude", "--expect-fingerprint",
         "--expectations", "--fail-on",
-        "--help", "--html", "--include-tests", "--json", "--md", "--min-coverage", "--msbuild",
+        "--help", "--html", "--include-tests", "--json", "--lang", "--md", "--min-coverage", "--msbuild",
         "--sarif", "--screen", "--show-info", "--stale", "--version", "--write-baseline",
     ];
 

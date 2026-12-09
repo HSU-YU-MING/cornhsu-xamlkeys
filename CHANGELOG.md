@@ -11,6 +11,35 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
 ### Added
 
+- **`--lang en|zh-Hant`: Traditional Chinese for the console, the Markdown summary and the HTML report.**
+  Same flag, same two ids and the same three outputs as XamlA11y -- the four tools are meant to stand in
+  the same place, so this is not a new idea, it is the one that was missing here.
+
+  **JSON, SARIF and MSBuild output stay English, and stay ASCII.** Those are read by programs
+  (CI, Visual Studio's error list); a consumer should not have to know which language the user picked.
+  `ChineseTests.The_machine_readable_outputs_stay_ascii_in_chinese` guards that, next to the existing
+  `OutputContractTests` which guards the English half.
+
+  **A missing translation cannot be left to the eye.** The console can print 35 different `note:` lines,
+  most of them only when some counter is non-zero, so the guard sets **every** counter and asks the
+  translation table for each line that comes out (`ChineseTests.Every_note_the_console_can_print_has_chinese`).
+  Add a note and forget to translate it and the build goes red -- otherwise only Chinese readers would see
+  it, and they would assume that line was always English.
+
+  Two things measured on the way (2026-12-10), both written into `Zh.cs` so they are not rediscovered:
+
+  - `RegexOptions.NonBacktracking` **reports a successful match with empty capture groups** for these
+    patterns (escaped literal text plus `(.+?)`), greedy or lazy, with or without `Singleline`. It throws
+    nothing: every number simply disappears from the Chinese sentence. A match timeout is used instead.
+  - The old rule "console output must be ASCII, because cp950 mangles an em dash" turns out to be about
+    a different encoding: cp950 round-trips both Chinese and `--` fine here, and when output is redirected
+    .NET writes UTF-8 whatever the console code page is (checked at chcp 950, 437 and 65001).
+    So the ASCII rule now applies where it is load-bearing -- the machine-readable outputs -- and the
+    English console text, which has no reason to leave ASCII.
+
+  *簡單說：多一個 `--lang zh-Hant`，主控台、Markdown 與 HTML 可以講中文；JSON／SARIF／MSBuild 不變，
+  因為那是給程式讀的。漏翻會讓測試紅。*
+
 - **A second entry that reads what the running app actually looked up.** `--screen <path>`
   (repeatable, one file per theme) with `--expect-fingerprint <path>` and `--expectations <path>`
   reads the shared screen format's

@@ -17,8 +17,10 @@ namespace XamlKeys.Core;
 /// </summary>
 public static class ReportHtml
 {
-    public static string ToHtml(AnalysisResult r, string toolVersion)
+    public static string ToHtml(AnalysisResult r, string toolVersion, Lang? lang = null)
     {
+        // 預設英文：既有的呼叫端（含把輸出釘在 ASCII 的那條契約測試）一個字都不必改。
+        var L = lang ?? Lang.En;
         var sb = new StringBuilder();
 
         sb.Append("""
@@ -117,17 +119,17 @@ public static class ReportHtml
             <input class="toggle" type="checkbox" id="f-warn" checked>
             <input class="toggle" type="checkbox" id="f-info" checked>
             <main>
-            <h1>XamlKeys report</h1>
+            <h1>{L.Note("XamlKeys report")}</h1>
             <p class="sub">{E(r.Root)} &middot; xamlkeys {E(toolVersion)}</p>
             """);
 
         // ── 數字 ───────────────────────────────────────────────────────────
         sb.Append("<div class=\"cards\">");
-        Card(sb, r.XamlFiles, "XAML files");
-        Card(sb, r.Dictionaries, "dictionaries");
-        Card(sb, r.KeysDefined, "keys");
-        Card(sb, r.References, "references");
-        Card(sb, $"{r.Coverage:F0}%", "merges resolved");
+        Card(sb, r.XamlFiles, L.Note("XAML files"));
+        Card(sb, r.Dictionaries, L.Note("dictionaries"));
+        Card(sb, r.KeysDefined, L.Note("keys"));
+        Card(sb, r.References, L.Note("references"));
+        Card(sb, $"{r.Coverage:F0}%", L.Note("merges resolved"));
         sb.Append("</div><div class=\"cards\">");
         Card(sb, r.CountSeverity(Severity.Fail), "fail");
         Card(sb, r.CountSeverity(Severity.Warn), "warn");
@@ -137,55 +139,55 @@ public static class ReportHtml
         // ── 工具沒看到的東西：放在最前面，不是埋在最後 ──────────────────────
         var blind = new List<string>();
         if (r.ExternalSources.Count > 0)
-            blind.Add($"{r.ExternalSources.Count} merged dictionar(ies) could not be read, so "
-                    + "<strong>'unused' is incomplete</strong> for keys they may define");
+            blind.Add(L.Note($"{r.ExternalSources.Count} merged dictionar(ies) could not be read, so "
+                    + "<strong>'unused' is incomplete</strong> for keys they may define"));
         if (r.DynamicKeySites.Count > 0)
-            blind.Add($"{r.DynamicKeySites.Count} resource lookup(s) in C# build the key at runtime");
+            blind.Add(L.Note($"{r.DynamicKeySites.Count} resource lookup(s) in C# build the key at runtime"));
         if (r.FrameworkKeyOverrides > 0)
-            blind.Add($"{r.FrameworkKeyOverrides} key(s) redefine a key the framework itself reads, so they are not graded as unused");
+            blind.Add(L.Note($"{r.FrameworkKeyOverrides} key(s) redefine a key the framework itself reads, so they are not graded as unused"));
         if (r.KeysMatchingComposedLookups > 0)
-            blind.Add($"{r.KeysMatchingComposedLookups} key(s) counted as used because they match a key C# composes at runtime");
+            blind.Add(L.Note($"{r.KeysMatchingComposedLookups} key(s) counted as used because they match a key C# composes at runtime"));
         if (r.KeysNamedNearDynamicLookups > 0)
-            blind.Add($"{r.KeysNamedNearDynamicLookups} key(s) counted as used because their name appears as a string "
-                    + "in a C# file that looks resources up by variable");
+            blind.Add(L.Note($"{r.KeysNamedNearDynamicLookups} key(s) counted as used because their name appears as a string "
+                    + "in a C# file that looks resources up by variable"));
         if (r.KeysNamedInCode > 0)
-            blind.Add($"{r.KeysNamedInCode} more key(s) counted as used because their name appears as a string in the same project's C#");
+            blind.Add(L.Note($"{r.KeysNamedInCode} more key(s) counted as used because their name appears as a string in the same project's C#"));
         if (r.DynamicKeysNamedInCode > 0)
-            blind.Add($"{r.DynamicKeysNamedInCode} DynamicResource reference(s) not reported as dangling because C# names the key "
-                    + "(added to resources at runtime)");
+            blind.Add(L.Note($"{r.DynamicKeysNamedInCode} DynamicResource reference(s) not reported as dangling because C# names the key "
+                    + "(added to resources at runtime)"));
         if (r.KeyedDictionaries > 0)
-            blind.Add($"{r.KeyedDictionaries} keyed dictionar(ies) treated as runtime-selected alternatives");
+            blind.Add(L.Note($"{r.KeyedDictionaries} keyed dictionar(ies) treated as runtime-selected alternatives"));
         if (r.LibraryKeysNotChecked > 0)
-            blind.Add($"{r.LibraryKeysNotChecked} key(s) in library projects were not checked for usage "
-                    + "(a library's keys are its public API)");
+            blind.Add(L.Note($"{r.LibraryKeysNotChecked} key(s) in library projects were not checked for usage "
+                    + "(a library's keys are its public API)"));
         if (r.LibraryUnresolvedReferences > 0)
-            blind.Add($"{r.LibraryUnresolvedReferences} reference(s) in library projects resolve to nothing "
-                    + "in their own project and are not gated");
+            blind.Add(L.Note($"{r.LibraryUnresolvedReferences} reference(s) in library projects resolve to nothing "
+                    + "in their own project and are not gated"));
         if (r.CrossProjectReferences > 0)
-            blind.Add($"{r.CrossProjectReferences} reference(s) point at another project in this tree");
+            blind.Add(L.Note($"{r.CrossProjectReferences} reference(s) point at another project in this tree"));
         if (r.RuntimeSelectedFamilyFiles > 0)
-            blind.Add($"{r.RuntimeSelectedFamilyFiles} unmerged dictionar(ies) look like a runtime-selected family");
+            blind.Add(L.Note($"{r.RuntimeSelectedFamilyFiles} unmerged dictionar(ies) look like a runtime-selected family"));
         if (r.VariantDictionaryGroups > 0)
-            blind.Add($"{r.VariantDictionaryGroups} dictionary pair(s) look like locale/theme variants");
+            blind.Add(L.Note($"{r.VariantDictionaryGroups} dictionary pair(s) look like locale/theme variants"));
         if (r.FrameworkProvided > 0)
-            blind.Add($"{r.FrameworkProvided} reference(s) resolve to framework or bundled theme keys");
+            blind.Add(L.Note($"{r.FrameworkProvided} reference(s) resolve to framework or bundled theme keys"));
         if (r.ParseErrors.Count > 0)
-            blind.Add($"{r.ParseErrors.Count} file(s) failed to parse and were skipped");
+            blind.Add(L.Note($"{r.ParseErrors.Count} file(s) failed to parse and were skipped"));
         if (r.Suppressed > 0)
-            blind.Add($"{r.Suppressed} finding(s) suppressed by ignore comments, config or a baseline");
+            blind.Add(L.Note($"{r.Suppressed} finding(s) suppressed by ignore comments, config or a baseline"));
         if (r.TestFilesExcluded > 0)
-            blind.Add($"{r.TestFilesExcluded} XAML file(s) under test paths were skipped");
+            blind.Add(L.Note($"{r.TestFilesExcluded} XAML file(s) under test paths were skipped"));
 
         if (blind.Count > 0)
         {
-            sb.Append("<div class=\"blind\"><p>What this run could not see</p><ul>");
+            sb.Append($"<div class=\"blind\"><p>{L.Note("What this run could not see")}</p><ul>");
             foreach (var b in blind) sb.Append($"<li>{b}</li>");
             sb.Append("</ul></div>");
         }
 
         if (r.Untrustworthy(out var reason))
             sb.Append($"<div class=\"blind\" style=\"border-left-color: var(--fail)\">"
-                    + $"<p>Result is not trustworthy</p><ul><li>{E(reason)}</li></ul></div>");
+                    + $"<p>{L.Note("Result is not trustworthy")}</p><ul><li>{E(L.Message(reason))}</li></ul></div>");
 
         // ── 篩選 ───────────────────────────────────────────────────────────
         sb.Append($"""
@@ -199,7 +201,7 @@ public static class ReportHtml
         // ── finding，依檔案分組 ─────────────────────────────────────────────
         if (r.Findings.Count == 0)
         {
-            sb.Append("<p class=\"none\">No findings.</p>");
+            sb.Append($"<p class=\"none\">{L.Note("No findings.")}</p>");
         }
         else
         {
@@ -207,7 +209,8 @@ public static class ReportHtml
                                             .OrderBy(g => g.Key, StringComparer.Ordinal))
             {
                 sb.Append($"<section><h2 class=\"file\">{E(group.Key)}</h2><table><tr>"
-                        + "<th>line</th><th>severity</th><th>kind</th><th>key</th><th>what</th></tr>");
+                        + $"<th>{L.Note("line")}</th><th>{L.Note("severity")}</th>"
+                        + $"<th>{L.Note("kind")}</th><th>{L.Note("key")}</th><th>{L.Note("what")}</th></tr>");
 
                 foreach (var f in group.OrderBy(f => f.Location.Line))
                 {
@@ -220,7 +223,7 @@ public static class ReportHtml
                             + $"<td><span class=\"sev {sev}\">{sev}</span></td>"
                             + $"<td class=\"kind\">{Finding.KindSlug(f.Kind)}</td>"
                             + $"<td><code>{E(f.Key)}</code></td>"
-                            + $"<td>{E(f.Message)}{side}{rel}</td></tr>");
+                            + $"<td>{E(L.Message(f.Message))}{side}{rel}</td></tr>");
                 }
 
                 sb.Append("</table></section>");

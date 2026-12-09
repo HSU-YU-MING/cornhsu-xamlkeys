@@ -312,6 +312,8 @@ be able to reach `\\host\share` or the rest of the machine.
 --sarif <path>           write a SARIF 2.1.0 report (fail/warn only)
 --html <path>            write a self-contained HTML report (no scripts, no external files)
 --md <path>              write a Markdown summary (for a pull request comment)
+--lang en|zh-Hant        language of the console, Markdown and HTML (default: en).
+                         JSON, SARIF and MSBuild output stay English: they are read by programs
 --msbuild                also print MSBuild diagnostics for the VS error list
 --config <path>          config file (default: xamlkeys.config.json in <path>)
 --baseline <path>        only report findings that are not in this baseline
@@ -331,6 +333,13 @@ be able to reach `\\host\share` or the rest of the machine.
 --include-tests          also scan test projects and fixture folders
 --show-info              also print info-level findings
 ```
+
+### Traditional Chinese output
+
+`--lang zh-Hant` writes the console report, the Markdown summary (`--md`) and the HTML report
+(`--html`) in Traditional Chinese. **JSON, SARIF and MSBuild output do not change** -- those are
+read by programs, and a consumer should not have to know which language you picked. A language id
+this version does not have is a usage error (exit 2), not a silent fall back to English.
 
 ## Known limitations
 

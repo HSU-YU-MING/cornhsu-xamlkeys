@@ -251,6 +251,8 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --sarif <path>           寫出 SARIF 2.1.0 報告（只含 fail／warn）
 --html <path>            寫出單檔 HTML 報告（沒有 script、沒有外部檔案）
 --md <path>              寫出 Markdown 摘要（給 PR 留言用）
+--lang en|zh-Hant        主控台、Markdown 與 HTML 的語言（預設 en）。
+                         JSON、SARIF 與 MSBuild 的輸出一律英文：那是給程式讀的
 --msbuild                另外印出 MSBuild 診斷，給 VS 的錯誤清單用
 --config <path>          設定檔（預設：<path> 裡的 xamlkeys.config.json）
 --baseline <path>        只回報不在這份 baseline 裡的 finding
@@ -270,6 +272,12 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --include-tests          連測試專案與 fixture 資料夾一起掃
 --show-info              info 等級的 finding 也印出來
 ```
+
+### 中文輸出
+
+`--lang zh-Hant` 會讓主控台的報告、Markdown 摘要（`--md`）與 HTML 報告（`--html`）講繁體中文。
+**JSON、SARIF 與 MSBuild 的輸出不會變** —— 那是給程式讀的，而消費端不該需要先知道你挑了哪個語言。
+給一個這個版本沒有的語言代號是用法錯誤（exit 2），不是默默退回英文。
 
 ## 已知盲區
 
