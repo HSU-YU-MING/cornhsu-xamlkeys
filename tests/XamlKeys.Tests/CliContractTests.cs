@@ -614,4 +614,39 @@ public class CliContractTests : IDisposable
         Assert.Equal(2, exit);
         Assert.Contains("required", err);
     }
+
+    /// <summary>
+    /// 中文真的從 CLI 印出來是中文，不是一整片問號。
+    ///
+    /// ⚠ 這一條守的是 `ChineseTests` **看不到**的那一半。那一支掃原始碼、也拿 `Analyzer`
+    ///   組出訊息比對翻譯表，兩件都在行程**裡面**；而中文會不會變成 `?` 是**印出去**
+    ///   那一刻才發生的事 —— Windows 的主控台預設是 OEM 字碼頁（GitHub 的 runner 是 437），
+    ///   翻譯全部正確、輸出卻一個中文字都沒有。2026-12-10 在 XamlContrast 的 windows-latest 上
+    ///   實際紅過一次，這支當時有同一個 bug（`chcp 437` 實測），只是沒有任何測試走到那條路。
+    ///
+    /// ⚠ 本機的主控台字碼頁剛好印得出中文時這一條會綠，CI 的 windows job 才擋得到 ——
+    ///   所以**不要因為本機綠就以為它沒在守**。
+    /// </summary>
+    [Fact]
+    public void The_chinese_report_really_comes_out_in_chinese()
+    {
+        var (exit, zh, _) = Run(TestPaths.Demo, "--lang", "zh-Hant");
+        Assert.Equal(3, exit);          // 示範專案的合併字典解析率低於下限，語言不影響退出碼
+        Assert.DoesNotContain("?????", zh, StringComparison.Ordinal);
+        Assert.Contains("有定義，但 XAML 與程式碼裡都沒有人引用", zh, StringComparison.Ordinal);
+        Assert.Contains("的另一個定義遮蔽了", zh, StringComparison.Ordinal);
+
+        // 英文的散文一句都不該剩（判定代號 warn／fail／unused 是識別字，照舊是英文）
+        foreach (var english in new[]
+                 {
+                     "is defined but never referenced",
+                     "is shadowed by a different definition",
+                     "result is not trustworthy",
+                 })
+            Assert.DoesNotContain(english, zh, StringComparison.Ordinal);
+
+        var (exitEn, en, _) = Run(TestPaths.Demo);
+        Assert.Equal(exit, exitEn);
+        Assert.Contains("is defined but never referenced", en, StringComparison.Ordinal);
+    }
 }

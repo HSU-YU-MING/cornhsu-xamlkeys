@@ -151,6 +151,19 @@ for (var i = 0; i < args.Length; i++)
     }
 }
 
+// ⚠ 中文要印得出來得自己把輸出編碼設成 UTF-8。Windows 的主控台預設是 OEM 字碼頁
+//   （GitHub 的 runner 是 437），中文整片變成 `?` —— **翻譯沒掉，是印的時候掉的**，
+//   而且看起來像翻譯壞了。2026-12-10 實測：`chcp 437` 之後 `--lang zh-Hant` 一個中文字都印不出來。
+//   只在真的挑了非英文時才動，英文那條路的輸出一個位元都不變（示範輸出的把關腳本凍著它）。
+//   ⚠ 英文報告裡的 `—`、`→` 在那種主控台上照舊會變成 `?` —— 那是 0.1 就在的事，不要夾帶在這裡修。
+//   設不起來（輸出被導向、控制代碼關了）就吞掉：印得醜不能讓稽核失敗。
+//   XamlContrast 同一條（它的 Program.cs 也有這一段）；XamlFit 與 XamlA11y 是無條件設。
+if (lang != Lang.En)
+{
+    try { Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false); }
+    catch (Exception) { /* 印得醜，但不改退出碼 */ }
+}
+
 if (root is null)
 {
     Console.Error.WriteLine("a path to scan is required");
