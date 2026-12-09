@@ -21,6 +21,10 @@ public sealed class AnalysisResult
     public List<ParseError> ParseErrors { get; } = [];
     public List<SourceLocation> UnresolvedSites { get; } = [];
 
+    /// <summary>全部的引用（鍵名、位置、種類）。<b>只在 Analyzer.Run 的 collectReferences 打開時才填</b> ——
+    /// 大專案上這是幾萬筆，每次掃描都留著等於白佔記憶體。畫面查找紀錄的入口要靠它把紀錄接回原始碼位置。</summary>
+    public List<KeyReference> CollectedReferences { get; } = [];
+
     /// <summary>沒寫理由、因此無效的 ignore 註解。⚠ 一定要講出來 ——
     /// 使用者以為自己壓掉了,實際上沒有。</summary>
     public List<SourceLocation> InvalidIgnores { get; } = [];
@@ -144,7 +148,39 @@ public sealed class AnalysisResult
 
     public double Coverage => MergeEdges == 0 ? 100.0 : 100.0 * MergeEdgesResolved / MergeEdges;
 
+    /// <summary>
+    /// 整份結果不可信。⚠ 判定順序與訊息都是凍結面的一部分（<c>FrozenContractTests</c> 守著）。
+    /// </summary>
     public bool Untrustworthy(out string reason)
+    {
+        // ⚠ 順序照原樣：掃不到東西 → 合併解析率 → 剖析失敗。兩個條件同時成立時印哪一句是看得見的
+        //   行為，重排等於無聲地換掉使用者讀到的原因。
+        if (NothingScanned(out reason)) return true;
+        if (MergesUnresolved(out reason)) return true;
+        if (ReferencesUnparsed(out reason)) return true;
+
+        reason = "";
+        return false;
+    }
+
+    /// <summary>
+    /// 「掃到的引用清單湊不齊」。這是 <see cref="Untrustworthy"/> 的子集：掃不到 XAML、掃不到鍵、
+    /// 或太多檔剖析失敗（它們裡面的引用我們沒看到）。
+    ///
+    /// 把引用接回原始碼位置的消費端看這一條，不看合併鏈的解析率 —— 解析率低只代表 unused 不可信，
+    /// 而那是這個入口完全沒有計算的東西。⚠ 反過來不行：剖析失敗會讓「靜態掃不到這個鍵的引用」
+    /// 這句話變成謊話（引用其實在那個讀不進來的檔裡），所以那一條**要**看。
+    /// </summary>
+    public bool ReferencesIncomplete(out string reason)
+    {
+        if (NothingScanned(out reason)) return true;
+        if (ReferencesUnparsed(out reason)) return true;
+
+        reason = "";
+        return false;
+    }
+
+    private bool NothingScanned(out string reason)
     {
         if (XamlFiles == 0)
         {
@@ -155,6 +191,15 @@ public sealed class AnalysisResult
             return true;
         }
         if (KeysDefined == 0) { reason = "no resource keys were found -- the scan root may be wrong"; return true; }
+
+        reason = "";
+        return false;
+    }
+
+    /// <summary>⚠ 這一條是**只**關於 unused 的：合併鏈有讀不到的字典，就說不出「沒有人用這個鍵」。
+    /// 引用清單本身不會因此變錯，所以只接引用的消費端（畫面查找紀錄的入口）不看這一條。</summary>
+    private bool MergesUnresolved(out string reason)
+    {
         if (Coverage < Config.MinCoverage)
         {
             reason = $"only {Coverage:F1}% of merged dictionaries could be resolved " +
@@ -162,9 +207,16 @@ public sealed class AnalysisResult
             return true;
         }
 
-        // ⚠ 讀不進來的檔跟讀不到的字典一樣危險：它裡面的引用我們沒看到,
-        //   於是它用到的鍵會被報成「沒人用」。之前這只是結尾的一行 note,
-        //   退出碼照樣 0 —— 那就是另一條「謊報健康」的通道。
+        reason = "";
+        return false;
+    }
+
+    /// <summary>⚠ 讀不進來的檔跟讀不到的字典一樣危險：它裡面的引用我們沒看到，
+    /// 於是它用到的鍵會被報成「沒人用」。之前這只是結尾的一行 note，退出碼照樣 0 ——
+    /// 那就是另一條「謊報健康」的通道。接引用的消費端也要看這一條：引用其實在那個讀不進來的檔裡時，
+    /// 「靜態掃不到這個鍵的引用」就是一句謊話。</summary>
+    private bool ReferencesUnparsed(out string reason)
+    {
         var parsed = XamlFiles - ParseErrors.Count;
         if (XamlFiles > 0 && 100.0 * parsed / XamlFiles < Config.MinCoverage)
         {
@@ -201,7 +253,9 @@ public sealed partial class Analyzer
     private const double VariantOverlap = 0.6;
     private const int VariantMinKeys = 5;
 
-    public static AnalysisResult Run(string root, Config config)
+    /// <param name="collectReferences">把全部的引用留在 <see cref="AnalysisResult.CollectedReferences"/>。
+    /// 預設關 —— 只有讀畫面查找紀錄的入口需要（它要把紀錄接回原始碼位置）。</param>
+    public static AnalysisResult Run(string root, Config config, bool collectReferences = false)
     {
         root = Path.GetFullPath(root);
         var result = new AnalysisResult { Root = root, Config = config };
@@ -392,6 +446,7 @@ public sealed partial class Analyzer
         // dialect 傳 null：每本字典用自己專案的方言（AssignDialects 已經設好）
         var engine = new ScopeEngine(dicts, dialect: null, SidesPresent(dicts));
         var ctx = new Context(root, dicts, projects, scanner.Definitions, allRefs, engine, config, themeEntries);
+        if (collectReferences) result.CollectedReferences.AddRange(allRefs);
         ctx.ClassOfFile = scanner.ClassOfFile;
         ctx.XamarinFormsFiles = scanner.XamarinFormsFiles;
         ctx.AvaloniaFiles = scanner.AvaloniaFiles;
@@ -2067,7 +2122,7 @@ public sealed partial class Analyzer
         foreach (var d in dicts)
             d.Dialect = projects.IsInWinUi(d.File) || LooksWinUi(d.File)
                         || (d.ProjectDir is null && d.LinkedProjects.Any(projects.IsWinUiDir))   // 規則 77：連結進 WinUI 專案的檔
-                        // 規則 91：不屬於任何專案、也沒被連結的字典照附近的專案判（Uno.Toolkit 的 samples/…/Styles/*.xaml）
+                                                                                                 // 規則 91：不屬於任何專案、也沒被連結的字典照附近的專案判（Uno.Toolkit 的 samples/…/Styles/*.xaml）
                         || (d.ProjectDir is null && d.LinkedProjects.Count == 0 && projects.NearestProjectsAreWinUi(d.File))
                 ? XamlDialect.WinUi : XamlDialect.Wpf;
 

@@ -122,6 +122,54 @@ break the app. Every blind spot is therefore **counted and printed**, never swal
 `exit 3` is deliberate. "I could not see your dictionaries" and "I looked and found nothing wrong"
 must not produce the same green tick.
 
+## Auditing what the running app actually looked up
+
+Static scope analysis cannot answer one question: in the real theme and the real scope, what did a
+particular lookup actually get? A reference that resolves in the light theme can come up empty in the
+dark one, and the app will quietly use a fallback value — the screen looks fine.
+
+Given a recording of the app's resource lookups in the [shared screen
+format](schemas/screen.schema.json), `--screen` audits that:
+
+```powershell
+xamlkeys ./src --screen light.json --screen dark.json --expect-fingerprint fingerprint.json
+```
+
+```text
+screens: 2 theme(s) recorded (dark, light)
+recorded lookups: 2 decided, 2 reported unknown
+  !! FAIL SharedBrush  not found at runtime  [dark]  page-background
+      Views/MainWindow.xaml:9 (Static)
+  not decided:
+    reported-unknown          2
+    key-never-observed        9
+decided: 50.0% of the recorded lookups (2 of 4)
+```
+
+Three results, kept apart on purpose:
+
+| Result | What it means | Does it gate? |
+|---|---|---|
+| resolved | the lookup found the key | not reported |
+| **not found** | the app reported `NotFound` — a reproducible fact | **yes** |
+| not decided | the exporter could not tell, or this run never reached the lookup | **never**, but always counted |
+
+The report points at **the lookup**, not at the key: the line above says the dark theme, because the
+same definition is perfectly fine in light, and pointing at `SharedBrush` would send you to edit it.
+A key referenced from several places lists every candidate rather than picking one, and a key whose
+name is built at runtime still reports the failure — just without a source location.
+
+The scan root is still required: the static references are what link a recorded lookup back to source.
+`--fail-on` has no effect here (a recorded failure has one level — using a fallback value is not a
+reason to downgrade it), and the report flags (`--json`, `--sarif`, `--html`, `--md`, `--msbuild` and
+the baseline flags) are a usage error rather than being silently ignored, because a lookup does not
+always have one source location to put in them. A fingerprint that does not match, or a run that
+decided nothing at all, is exit 3 — not exit 0.
+
+`key-never-observed` above is the number that matters most: nine keys are referenced in the project
+but this run never reached them, most of them in windows nobody opened. They are **not** missing keys.
+This tool's worst failure is telling you to delete something that is in use.
+
 ## CI
 
 ### GitHub Action
@@ -258,6 +306,10 @@ be able to reach `\\host\share` or the rest of the machine.
 --fail-on warn|fail      gate level (default: fail)
 --dialect wpf|winui      merge-order dialect (default: detected from the project files)
 --min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
+--screen <path>          audit the resource lookups recorded in this screen file
+                         (repeatable: one file per theme; needs --expect-fingerprint)
+--expect-fingerprint <path>
+                         the independently supplied fingerprint the screen files must match
 --exclude <fragment>     skip paths containing this fragment (repeatable)
 --include-tests          also scan test projects and fixture folders
 --show-info              also print info-level findings

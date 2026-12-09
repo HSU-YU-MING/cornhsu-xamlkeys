@@ -8,8 +8,18 @@ namespace XamlKeys.Tests;
 /// CLI 契約：旗標解析與退出碼的判定順序只存在於 Program.cs，Core 的單元測試碰不到。
 /// 這裡以子行程跑真的 xamlkeys.dll。
 /// </summary>
-public class CliContractTests
+public class CliContractTests : IDisposable
 {
+    // ⚠ Fixture() 建的暫存目錄要收掉。第一版沒收，每跑一次測試就在 %TEMP% 留十個
+    //   xamlkeys-cli-screen* 目錄 —— 自己在這台機器上翻出一整排才發現。
+    private readonly List<DirectoryInfo> _dirs = [];
+
+    public void Dispose()
+    {
+        foreach (var d in _dirs)
+            try { d.Delete(true); } catch (IOException) { /* 另一個行程還握著就算了 */ }
+    }
+
     private static (int Exit, string Out, string Err) Run(params string[] args)
     {
         var psi = new ProcessStartInfo("dotnet")
@@ -465,5 +475,129 @@ public class CliContractTests
             AssertNoWorkflowCommand(stderr);
         }
         finally { dir.Delete(true); }
+    }
+    // ── 畫面查找紀錄的入口（0.5.0 新增；既有案例一條都沒改） ─────────────────
+
+    /// <summary>一個真的能跑的最小組合：專案、一份畫面資料、一份獨立的指紋。</summary>
+    private (string Root, string Screen, string Fingerprint) Fixture(string state, string theme = "light")
+    {
+        var dir = Directory.CreateTempSubdirectory("xamlkeys-cli-screen");
+        _dirs.Add(dir);
+        const string ns = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+                          "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
+        File.WriteAllText(Path.Combine(dir.FullName, "App.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType>" +
+            "</PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(dir.FullName, "App.xaml"),
+            $"<Application {ns}><Application.Resources>" +
+            "<SolidColorBrush x:Key=\"AccentBrush\" Color=\"#0A7\" />" +
+            "</Application.Resources></Application>");
+        File.WriteAllText(Path.Combine(dir.FullName, "Main.xaml"),
+            $"<Window {ns}><Grid Background=\"{{DynamicResource AccentBrush}}\" /></Window>");
+
+        var fingerprint = System.Text.Json.JsonDocument
+            .Parse(File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "samples", "shared-screens", "pass.json")))
+            .RootElement.GetProperty("fingerprint").GetRawText();
+        var fp = Path.Combine(dir.FullName, "fingerprint.json");
+        File.WriteAllText(fp, fingerprint);
+
+        var screen = Path.Combine(dir.FullName, "screen.json");
+        File.WriteAllText(screen, $@"{{""screenFormatVersion"":1,""runId"":""11111111-1111-4111-8111-111111111111"",
+          ""fingerprint"":{fingerprint},
+          ""combination"":{{""platform"":""windows"",""language"":""en"",""theme"":""{theme}"",
+                          ""scenario"":""preferences"",""controlState"":""default"",""translationMode"":""real"",
+                          ""size"":{{""width"":800.0,""height"":600.0}},""scale"":1.0}},
+          ""controls"":[{{""id"":""grid"",""resourceLookups"":[{{""key"":""AccentBrush"",
+                                   ""result"":{{""state"":""{state}""}}}}]}}]}}");
+        return (dir.FullName, screen, fp);
+    }
+
+    [Fact]
+    public void A_recorded_lookup_that_was_found_exits_zero()
+    {
+        var (root, screen, fp) = Fixture("Found");
+        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        Assert.Equal(0, exit);
+        Assert.Contains("1 decided", stdout);
+    }
+
+    [Fact]
+    public void A_recorded_lookup_that_was_not_found_exits_one()
+    {
+        var (root, screen, fp) = Fixture("NotFound");
+        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        Assert.Equal(1, exit);
+        Assert.Contains("not found at runtime", stdout);
+    }
+
+    [Fact]
+    public void A_recorded_lookup_the_exporter_could_not_decide_never_gates()
+    {
+        var (root, screen, fp) = Fixture("Unknown");
+        // 一次都沒判定到 → exit 3（不可信），而不是 exit 0（謊報健康）或 exit 1（沒有違規可以報）。
+        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        Assert.Equal(3, exit);
+        Assert.Contains("reported-unknown", stdout);
+        Assert.DoesNotContain("not found at runtime", stdout);
+    }
+
+    [Fact]
+    public void The_screen_entry_requires_the_fingerprint()
+    {
+        var (root, screen, _) = Fixture("Found");
+        var (exit, _, err) = Run(root, "--screen", screen);
+        Assert.Equal(2, exit);
+        Assert.Contains("--expect-fingerprint", err);
+    }
+
+    [Fact]
+    public void The_fingerprint_alone_is_a_usage_error()
+    {
+        var (root, _, fp) = Fixture("Found");
+        var (exit, _, err) = Run(root, "--expect-fingerprint", fp);
+        Assert.Equal(2, exit);
+        Assert.Contains("only applies to --screen", err);
+    }
+
+    [Fact]
+    public void The_same_screen_file_twice_is_a_usage_error()
+    {
+        var (root, screen, fp) = Fixture("Found");
+        // 同一個檔給兩次會讓計數變兩倍，而且看起來像「兩個主題都量過了」。
+        var (exit, _, err) = Run(root, "--screen", screen, "--screen", screen, "--expect-fingerprint", fp);
+        Assert.Equal(2, exit);
+        Assert.Contains("same file twice", err);
+    }
+
+    [Fact]
+    public void A_screen_file_whose_fingerprint_does_not_match_is_exit_three()
+    {
+        var (root, screen, fp) = Fixture("Found");
+        File.WriteAllText(fp, File.ReadAllText(fp)
+            .Replace("1111111111111111111111111111111111111111", new string('b', 40)));
+        var (exit, _, err) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        // ⚠ 不是 exit 2：檔案讀得起來、格式也對，但這份資料說不出是哪一版工具量的。
+        Assert.Equal(3, exit);
+        Assert.Contains("not trustworthy", err);
+    }
+
+    [Fact]
+    public void A_screen_file_that_is_not_json_is_an_input_error()
+    {
+        var (root, screen, fp) = Fixture("Found");
+        File.WriteAllText(screen, "not json at all");
+        var (exit, _, err) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        Assert.Equal(2, exit);
+        Assert.Contains("cannot read screen data", err);
+    }
+
+    [Fact]
+    public void The_screen_entry_still_needs_a_scan_root()
+    {
+        var (_, screen, fp) = Fixture("Found");
+        // 靜態引用是把紀錄接回原始碼位置用的，所以根目錄照樣必填。
+        var (exit, _, err) = Run("--screen", screen, "--expect-fingerprint", fp);
+        Assert.Equal(2, exit);
+        Assert.Contains("required", err);
     }
 }

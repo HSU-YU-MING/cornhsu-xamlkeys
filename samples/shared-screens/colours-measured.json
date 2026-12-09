@@ -1,0 +1,103 @@
+{
+  "screenFormatVersion": 1,
+  "runId": "sample-colours-measured",
+  "combination": {
+    "platform": "windows",
+    "language": "de-DE",
+    "theme": "light",
+    "size": {
+      "width": 960,
+      "height": 640
+    },
+    "scenario": "preferences",
+    "controlState": "keyboard-focused",
+    "scale": 1.25,
+    "translationMode": "real"
+  },
+  "fingerprint": {
+    "appCommit": "1111111111111111111111111111111111111111",
+    "exporterVersion": "fixture.1",
+    "inputs": [
+      {
+        "path": "Views/Preferences.xaml",
+        "sha256": "66be56f24db1fe0a"
+      },
+      {
+        "path": "Resources/Strings.de.resx",
+        "sha256": "792a778b8ba6ce3e"
+      }
+    ],
+    "tools": {
+      "XamlContrast": {
+        "version": "fixture.1",
+        "dirty": false
+      },
+      "XamlKeys": {
+        "version": "fixture.1",
+        "dirty": false
+      },
+      "XamlFit": {
+        "version": "fixture.1",
+        "dirty": false
+      },
+      "XamlA11y": {
+        "version": "fixture.1",
+        "dirty": false
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "save",
+      "colourMeasurement": {
+        "state": "measured",
+        "composited": true,
+        "backgroundFromTextHiddenCapture": true,
+        "sample": {
+          "x": 412,
+          "y": 286,
+          "width": 34,
+          "height": 15
+        },
+        "foreground": "#202020",
+        "background": "#FFFFFF"
+      }
+    },
+    {
+      "id": "cancel",
+      "colourMeasurement": {
+        "state": "measured",
+        "composited": true,
+        "backgroundFromTextHiddenCapture": true,
+        "sample": {
+          "x": 470,
+          "y": 286,
+          "width": 46,
+          "height": 15
+        },
+        "foreground": "#9A9A9A",
+        "background": "#FFFFFF"
+      }
+    },
+    {
+      "id": "hero",
+      "colourMeasurement": {
+        "state": "backgroundNotUniform",
+        "composited": true,
+        "backgroundFromTextHiddenCapture": true,
+        "sample": {
+          "x": 24,
+          "y": 40,
+          "width": 300,
+          "height": 28
+        }
+      }
+    },
+    {
+      "id": "legend",
+      "colourMeasurement": {
+        "state": "readFailed"
+      }
+    }
+  ]
+}

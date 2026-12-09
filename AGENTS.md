@@ -2,11 +2,15 @@
 
 XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`，不依賴 WPF runtime。
 
-**`schemas/screen.schema.json` 是別人的檔案，不要在這裡改。** 共用畫面格式的真相源在
-`cornhsu-xaml-audit`，這份是逐位元組相同的副本，`scripts/verify-shared-format.sh`（CI 會跑）
-拿上游的 main 比對，漂了就紅。要改格式就去那個 repo 改，四個消費者一起換。這支還沒有讀畫面
-資料的入口（開工指令 §2.1 的資源查找紀錄），副本先放著是為了讓漂移從第一天就被擋住 ——
-等到要寫入口才抄，格式早就各自長歪了。
+**`schemas/screen.schema.json` 與 `samples/shared-screens/` 是別人的檔案，不要在這裡改。**
+共用畫面格式的真相源在 `cornhsu-xaml-audit`，這些是逐位元組相同的副本，
+`scripts/verify-shared-format.sh`（CI 會跑）拿上游的 main 比對，漂了就紅。
+要改格式就去那個 repo 改，四個消費者一起換。
+
+`--screen` 入口真的拿那些樣本跑判定，而且答案來自 `expectations.json` 的 XamlKeys 那一欄，
+不是自己寫一份。2026-12-09 抓到的那次漂移就是這樣對出來的：上游那張表有五格要求消費端拿
+`control.foreground`／`background` 評分，而格式自己明寫那對欄位「一律當未解析」。
+**消費端的答案跟表對不上的時候，先確認是哪一邊錯，不要改副本讓測試變綠。**
 
 ## 三條憲法
 
@@ -125,6 +129,39 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
 - **重新定義框架內建鍵不是沒人用**（WinUI 輕量樣式覆寫）。框架的樣板在執行期讀它，
   引用不在原始碼樹裡。計數在 `frameworkKeyOverrides`。
 
+## 畫面查找紀錄的入口
+
+`--screen <檔> --expect-fingerprint <檔>`，讀共用格式的 `controls[].resourceLookups`。
+**根目錄照樣必填** —— 靜態引用是把紀錄接回原始碼位置用的（開工指令 2.2）。
+
+- **第一不變量在這裡只有一種寫法：只有匯出端明寫 `NotFound` 的那一次查找會擋版。**
+  其他全部進 `LookupGap`，而 Gaps 一條都不擋。四種 gap 刻意分開，因為要修的東西不一樣：
+  `ReportedUnknown`（匯出端自己說不知道）、`KeyNeverObserved`（靜態有人引用、這次執行沒走到，
+  例如沒打開過的對話框）、`NoLookupSection`（這個匯出端不記查找）、`NoLookupReached`（有那一段但是空的）。
+  **收斂成一種就看不出該修哪一邊。**
+- **單位是「某一個畫面、某一個主題、某一次查找」，不是那個鍵。** 同一個鍵在淺色查到、深色查不到時，
+  報告指著深色那一次 —— 指著鍵名會讓人去改一個在淺色下完全正常的定義（開工指令 §8 第一案）。
+  ⚠ 這跟 XamlContrast 的顏色入口相反：顏色要跨主題合併才取得到「最糟的一側」，查找合併會把
+  「哪一個主題壞了」這個答案弄掉。
+- **同名鍵有多個引用位置就列候選，不挑一個。** 靜態掃不到任何引用時（鍵名是執行期組出來的）
+  照樣報那次失敗，只是沒有位置可以指 —— 不要為了有個位置而挑一個。
+- **`--fail-on` 在這個入口沒有作用，而且是刻意的。** 一次量到的查找失敗只有 fail 一級：
+  「畫面用了備援值、看起來正常」不是減輕的理由，原始的失敗要保留（開工指令 2.1）。
+- **指紋必填，對不上是 exit 3 不是 exit 2。** 檔案讀得起來、格式也對，但說不出「數字變了是因為
+  工具改了還是 App 改了」。一次都沒判定到（`Decided == 0`）也是 exit 3 —— 那時候 violations 必然
+  是空的，綠燈放行就是謊報健康。
+- **報告旗標（`--json`／`--sarif`／`--html`／`--md`／`--msbuild`／baseline 那三個）配 `--screen`
+  一律 exit 2，不是悄悄忽略。** 那些是凍結面，每一筆都要一個原始碼位置，而這裡有兩種情況沒有唯一位置
+  （同名鍵多個位置、鍵名執行期組出來）。附帶的好處是惡意鍵名連產生 Markdown 或 MSBuild 診斷的機會都沒有。
+- **格式自己擋掉大部分惡意輸入**：`control.id` 與 `combination.theme` 的樣式只收字母數字與 `.` `_` `-`
+  （連空白、冒號、方括號、小老鼠都進不來），`resourceLookup.key` 只擋換行。
+  所以真正要靠程式守的只有鍵名這一個欄位 —— `RecordedLookupHostileInputTests` 每一條都指明是誰擋的。
+- **每個控制項至少要有一段量測**（格式第 1.9 條），所以「完全沒有任何一段」的控制項不合法 ——
+  寫測試樣本時只給一個 id 會被綱要擋掉，要補一段（例如 `accessibility`）。
+- **`Analyzer.Run` 的 `collectReferences` 預設關**。大專案上那是幾萬筆引用，每次掃描都留著等於白佔記憶體。
+- **手寫的綱要驗證器沒有實作 `allOf`／`if`／`then`／`not`**，用那些關鍵字寫的規則在這裡等於沒有
+  （三份副本都一樣：XamlA11y、XamlContrast、這裡）。
+
 ## 判定規則的來源
 
 每一條規則在 `tests/XamlKeys.Tests/CorpusLessonTests.cs` 都有對應的測試，
@@ -146,6 +183,7 @@ dotnet test XamlKeys.slnx                    # 單元 + CLI 契約 + 語料教�
 ./scripts/verify-readme-sample.ps1           # README 的示範輸出沒走鐘
 ./scripts/verify-baselines.ps1               # 自家三個專案的結果沒有無聲變動
 bash scripts/verify-readme-facts.sh          # README 的 Action 範例釘的版本 = CHANGELOG 最新版（--update 重貼）
+bash scripts/verify-shared-format.sh         # 共用格式的綱要與樣本跟上游逐位元組相同
 ```
 
 `verify-baselines.ps1` **只守自家專案**。動到解析或判定規則時，

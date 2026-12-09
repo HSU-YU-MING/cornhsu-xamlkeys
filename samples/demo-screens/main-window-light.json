@@ -1,0 +1,73 @@
+{
+  "screenFormatVersion": 1,
+  "runId": "2a1c9f70-1111-4a11-8a11-000000000001",
+  "combination": {
+    "platform": "windows",
+    "language": "en",
+    "theme": "light",
+    "scenario": "main-window",
+    "controlState": "default",
+    "translationMode": "real",
+    "size": {
+      "width": 900,
+      "height": 640
+    },
+    "scale": 1
+  },
+  "fingerprint": {
+    "appCommit": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+    "exporterVersion": "demo.1",
+    "inputs": [
+      {
+        "path": "Views/MainWindow.xaml",
+        "sha256": "af4f0da4051d9cef"
+      },
+      {
+        "path": "Themes/Base.xaml",
+        "sha256": "4e8f90ce98e46dcf"
+      }
+    ],
+    "tools": {
+      "XamlContrast": {
+        "version": "1.11.1",
+        "dirty": false
+      },
+      "XamlKeys": {
+        "version": "0.4.1",
+        "dirty": false
+      },
+      "XamlFit": {
+        "version": "0.13.1",
+        "dirty": false
+      },
+      "XamlA11y": {
+        "version": "0.1.0",
+        "dirty": false
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "page-background",
+      "resourceLookups": [
+        {
+          "key": "SharedBrush",
+          "result": {
+            "state": "Found"
+          }
+        }
+      ]
+    },
+    {
+      "id": "library-badge",
+      "resourceLookups": [
+        {
+          "key": "MaybeFromTheLibrary",
+          "result": {
+            "state": "Unknown"
+          }
+        }
+      ]
+    }
+  ]
+}

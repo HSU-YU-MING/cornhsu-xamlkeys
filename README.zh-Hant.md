@@ -113,6 +113,48 @@ baseline 的比對鍵**刻意不含行號** —— 否則一次格式化就讓�
 <SolidColorBrush x:Key="PluginAccent" Color="#FF4081" />
 ```
 
+## 稽核 App 真的查到了什麼
+
+靜態作用域分析答不出一個問題：在實際的主題與實際的作用域裡，某一次查找到底拿到了什麼。
+淺色主題下解析得到的引用，深色下可能是空的，而 App 會默默用備援值 —— 畫面看起來正常。
+
+把 App 的資源查找紀錄（[共用畫面格式](schemas/screen.schema.json)）餵給 `--screen`：
+
+```powershell
+xamlkeys ./src --screen light.json --screen dark.json --expect-fingerprint fingerprint.json
+```
+
+```text
+screens: 2 theme(s) recorded (dark, light)
+recorded lookups: 2 decided, 2 reported unknown
+  !! FAIL SharedBrush  not found at runtime  [dark]  page-background
+      Views/MainWindow.xaml:9 (Static)
+  not decided:
+    reported-unknown          2
+    key-never-observed        9
+decided: 50.0% of the recorded lookups (2 of 4)
+```
+
+三種結果刻意分開：
+
+| 結果 | 什麼情況 | 擋不擋版 |
+|---|---|---|
+| 已解析 | 查到了 | 不報 |
+| **查找失敗** | App 回報 `NotFound` —— 這是可重現的事實 | **擋** |
+| 未判定 | 匯出端說不知道，或這次執行沒走到那個查找 | **不擋**，但一定計數 |
+
+報告指的是**那一次查找**，不是那個鍵：上面那行寫著深色主題，因為同一份定義在淺色下完全正常，
+指著 `SharedBrush` 只會讓你去改一個沒問題的東西。同名鍵有多個引用位置就列候選、不挑一個；
+鍵名是執行期組出來的時候照樣報那次失敗，只是沒有原始碼位置可以指。
+
+掃描根目錄照樣必填：靜態引用就是把紀錄接回原始碼位置的那條線。`--fail-on` 在這個入口沒有作用
+（量到的查找失敗只有一級 —— 用了備援值不是減輕的理由）；報告旗標（`--json`、`--sarif`、`--html`、
+`--md`、`--msbuild` 與 baseline 那三個）配 `--screen` 是用法錯誤，不是悄悄忽略 ——
+因為一次查找不一定有唯一的原始碼位置可以填進去。指紋對不上、或一次都沒判定到，都是 exit 3，不是 exit 0。
+
+上面最值得看的數字是 `key-never-observed`：專案裡有九個鍵有人引用，但這次執行一次都沒走到，
+多數在沒人打開的視窗裡。**它們不是找不到的鍵。** 這支工具最嚴重的失敗，是叫你刪掉其實有用的東西。
+
 ## 放進 CI
 
 ### GitHub Action
@@ -205,6 +247,10 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --fail-on warn|fail      守門等級（預設：fail）
 --dialect wpf|winui      合併順序的方言（預設：由專案檔判定）
 --min-coverage <0-100>   合併字典至少要有多少比例解析得到（預設 80）
+--screen <path>          audit the resource lookups recorded in this screen file
+                         (repeatable: one file per theme; needs --expect-fingerprint)
+--expect-fingerprint <path>
+                         the independently supplied fingerprint the screen files must match
 --exclude <fragment>     略過路徑中含有這段文字的檔案（可重複）
 --include-tests          連測試專案與 fixture 資料夾一起掃
 --show-info              info 等級的 finding 也印出來

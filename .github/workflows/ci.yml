@@ -76,6 +76,11 @@ jobs:
         shell: pwsh
         run: ./scripts/verify-readme-sample.ps1
 
+      # 畫面查找紀錄入口的示範輸出。兩個 README 都要驗 —— 中文版貼的是同一塊英文輸出。
+      - name: Screen audit sample is up to date
+        shell: pwsh
+        run: ./scripts/verify-screen-sample.ps1
+
       # README 的 Action 範例釘的版本要等於 CHANGELOG 最新的已發佈版本（XamlFit 0.3.0 發完才發現還釘著 0.1.0）
       - name: README pins the released version
         run: bash scripts/verify-readme-facts.sh
