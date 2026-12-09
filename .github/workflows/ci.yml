@@ -80,6 +80,11 @@ jobs:
       - name: README pins the released version
         run: bash scripts/verify-readme-facts.sh
 
+      # 共用畫面格式的真相源在 XamlAudit。這裡的副本要跟它逐位元組相同，不然四支工具
+      # 讀的是四種格式，而「共用」就只剩名字。上游改了、這裡沒跟著換就紅。
+      - name: Shared screen format copy matches XamlAudit
+        run: bash scripts/verify-shared-format.sh
+
   # 真的跑一次 action.yml：單元測試只看得到文字，看不到 jq 註記、stop-commands、PR 留言、最後一步才擋有沒有接起來。
   # 照 XamlFit 的 action job。差別在工具從哪裡裝：
   #   這一版的 Action 會傳 --md（0.3.0 才有的旗標），nuget.org 上的 0.2.0 不認得、Run audit 會 exit 2 —— 那樣測到的是版本錯配，
