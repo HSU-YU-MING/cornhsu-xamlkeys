@@ -14,10 +14,15 @@ upstream=https://raw.githubusercontent.com/HSU-YU-MING/cornhsu-xaml-audit/main
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 status=0
+shared=samples/shared-screens
+
+fetch() {                       # fetch <上游路徑> <存到哪>
+  curl -fsSL --retry 3 --retry-delay 2 "$upstream/$1" -o "$2"
+}
 
 check() {
   local mine=$1 theirs=$2
-  if ! curl -fsSL --retry 3 --retry-delay 2 "$upstream/$theirs" -o "$temp/upstream"; then
+  if ! fetch "$theirs" "$temp/upstream"; then
     echo "抓不到上游的 $theirs"
     status=1
     return
@@ -32,9 +37,39 @@ check() {
 }
 
 check schemas/screen.schema.json schemas/screen.schema.json
+check "$shared/expectations.json" samples/screens/expectations.json
 
-for sample in expectations colours-measured colours-only missing operation-complete operation-interrupted pass violation; do
-  check "samples/shared-screens/$sample.json" "samples/screens/$sample.json"
+# 要比哪幾份樣本**不寫死在這裡**，從上游的 expectations.json 自己的鍵讀出來。
+#
+# ⚠ 為什麼不手寫清單（也不掃自己的資料夾）：上游哪天多一份樣本，手寫清單的下場是
+#   expectations.json 紅一次 → 有人把它重抄一遍 → 綠了 → 那份新樣本靜靜地不在這裡，
+#   四支工具都沒考過它，而且不會再有任何東西紅。紅燈被一個複製動作消掉，而真正該做的事
+#   （決定這支工具看到它要判什麼）沒人提醒。從上游的鍵讀，新樣本第一次跑就被點名，
+#   而且是在重抄 expectations.json 之前就點名。
+if ! fetch samples/screens/expectations.json "$temp/expectations.json"; then
+  echo "抓不到上游的 expectations.json，所以列不出要比哪幾份樣本"
+  status=1
+  samples=
+elif ! samples=$(node -e '
+  const table = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+  const names = Object.keys(table.samples ?? {});
+  if (names.length === 0) throw new Error("上游的 expectations.json 沒有 samples");
+  process.stdout.write(names.join(" "));
+' "$temp/expectations.json"); then
+  echo "讀不出上游的樣本清單"
+  status=1
+  samples=
+fi
+
+for sample in $samples; do
+  if [ ! -f "$shared/$sample" ]; then
+    echo "MISSING $shared/$sample"
+    echo "        上游的 expectations.json 列了這份樣本，這裡沒有。抄進來，"
+    echo "        然後決定這支工具看到它該判什麼（測試讀的是表裡那一欄）。"
+    status=1
+    continue
+  fi
+  check "$shared/$sample" "samples/screens/$sample"
 done
 
 if [ "$status" -ne 0 ]; then
