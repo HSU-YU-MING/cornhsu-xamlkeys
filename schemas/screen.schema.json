@@ -1,0 +1,646 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "XamlAudit shared screen data (draft)",
+  "type": "object",
+  "properties": {
+    "screenFormatVersion": { "const": 1 },
+    "runId": { "$ref": "#/$defs/runId" },
+    "combination": { "$ref": "#/$defs/combination" },
+    "fingerprint": {
+      "type": "object",
+      "properties": {
+        "appCommit": { "$ref": "#/$defs/commit" },
+        "exporterVersion": { "$ref": "#/$defs/version" },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": { "$ref": "#/$defs/relativePath" },
+              "sha256": {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{16}|[0-9a-f]{64})$"
+              }
+            },
+            "required": [
+              "path",
+              "sha256"
+            ]
+          },
+          "minItems": 1
+        },
+        "tools": {
+          "type": "object",
+          "properties": {
+            "XamlContrast": { "$ref": "#/$defs/toolFingerprint" },
+            "XamlKeys": { "$ref": "#/$defs/toolFingerprint" },
+            "XamlFit": { "$ref": "#/$defs/toolFingerprint" },
+            "XamlA11y": { "$ref": "#/$defs/toolFingerprint" }
+          },
+          "required": [
+            "XamlContrast",
+            "XamlKeys",
+            "XamlFit",
+            "XamlA11y"
+          ]
+        }
+      },
+      "required": [
+        "appCommit",
+        "exporterVersion",
+        "inputs",
+        "tools"
+      ]
+    },
+    "controls": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/control" },
+      "minItems": 0
+    },
+    "operation": { "$ref": "#/$defs/operation" },
+    "policy": false,
+    "requiredControls": false,
+    "requiredNodes": false,
+    "requiredRules": false
+  },
+  "required": [
+    "screenFormatVersion",
+    "runId",
+    "combination",
+    "fingerprint",
+    "controls"
+  ],
+  "$defs": {
+    "runId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "toolFingerprint": {
+      "type": "object",
+      "properties": {
+        "version": { "$ref": "#/$defs/version" },
+        "dirty": { "type": "boolean" }
+      },
+      "required": [
+        "version",
+        "dirty"
+      ]
+    },
+    "platform": {
+      "enum": [
+        "windows",
+        "macos"
+      ]
+    },
+    "relativePath": {
+      "type": "string",
+      "pattern": "^(?![\\s\\S]*[\\\\:\\x00-\\x1f\\x7f])(?![\\s\\S]*(?:^|/)\\.{1,2}(?:/|$))[^/]+(?:/[^/]+)*$"
+    },
+    "combination": {
+      "type": "object",
+      "properties": {
+        "platform": { "$ref": "#/$defs/platform" },
+        "language": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "theme": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "size": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ]
+        },
+        "scenario": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "controlState": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "translationMode": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+        }
+      },
+      "required": [
+        "platform",
+        "language",
+        "theme",
+        "size",
+        "scenario",
+        "controlState",
+        "scale",
+        "translationMode"
+      ]
+    },
+    "singleLineText": {
+      "type": "string",
+      "pattern": "^[^\\r\\n]*$"
+    },
+    "textMeasurement": {
+      "type": "object",
+      "properties": {
+        "text": { "$ref": "#/$defs/singleLineText" },
+        "continuation": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "break": { "enum": ["LF", "CRLF", "CR"] },
+              "text": { "$ref": "#/$defs/singleLineText" }
+            },
+            "required": ["break", "text"]
+          },
+          "minItems": 1
+        },
+        "fontFamily": {
+          "type": "string",
+          "pattern": "^[^\\r\\n]*$",
+          "minLength": 1
+        },
+        "fontSize": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fontWeight": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "resolvedFontRuns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "family": { "type": "string", "pattern": "^[^\\r\\n]+$" },
+              "utf16Length": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["family", "utf16Length"]
+          },
+          "minItems": 0
+        },
+        "requiredWidth": {
+          "type": "number",
+          "minimum": 0
+        },
+        "actualWidth": {
+          "type": "number",
+          "minimum": 0
+        },
+        "actualHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lineCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clipped": { "type": "boolean" }
+      },
+      "required": [
+        "text",
+        "fontFamily",
+        "fontSize",
+        "fontWeight",
+        "resolvedFontRuns",
+        "requiredWidth",
+        "actualWidth",
+        "actualHeight",
+        "lineCount",
+        "clipped"
+      ]
+    },
+    "accessibility": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "observed" },
+            "name": {
+              "type": "string",
+              "pattern": "^[^\\r\\n]*$"
+            },
+            "role": {
+              "type": "string",
+              "pattern": "^[^\\r\\n]*$",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "state",
+            "name",
+            "role"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "readFailed" },
+            "name": false,
+            "role": false
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "notObserved" },
+            "name": false,
+            "role": false
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "resourceLookup": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[^\\r\\n]+$"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": { "const": "Found" }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": { "const": "NotFound" }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": { "const": "Unknown" }
+              },
+              "required": [
+                "state"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "result"
+      ]
+    },
+    "focusCapture": {
+      "type": "object",
+      "properties": {
+        "focusedControl": { "$ref": "#/$defs/nodeId" },
+        "screenshot": { "$ref": "#/$defs/relativePath" },
+        "indicatorVisible": { "type": "boolean" }
+      },
+      "required": [
+        "focusedControl",
+        "screenshot",
+        "indicatorVisible"
+      ]
+    },
+    "focus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "observed" },
+            "capture": { "$ref": "#/$defs/focusCapture" },
+            "positiveControl": {
+              "type": "object",
+              "properties": {
+                "expectedVisible": { "const": true },
+                "capture": {
+                  "$ref": "#/$defs/focusCapture",
+                  "properties": {
+                    "indicatorVisible": { "const": true }
+                  }
+                }
+              },
+              "required": [
+                "expectedVisible",
+                "capture"
+              ]
+            },
+            "wait": { "$ref": "#/$defs/waitTiming" }
+          },
+          "required": [
+            "state",
+            "capture",
+            "positiveControl",
+            "wait"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "readFailed" },
+            "capture": false,
+            "positiveControl": false,
+            "wait": false
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "notObserved" },
+            "capture": false,
+            "positiveControl": false,
+            "wait": false
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "nodeId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "waitTiming": {
+      "type": "object",
+      "properties": {
+        "condition": {
+          "type": "string",
+          "pattern": "^[^\\r\\n]*$",
+          "minLength": 1
+        },
+        "elapsedMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "condition",
+        "elapsedMs"
+      ]
+    },
+    "operationWait": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/waitTiming",
+          "type": "object",
+          "properties": {
+            "state": { "const": "observed" },
+            "satisfied": { "type": "boolean" }
+          },
+          "required": [
+            "state",
+            "satisfied"
+          ]
+        },
+        {
+          "$ref": "#/$defs/waitTiming",
+          "type": "object",
+          "properties": {
+            "state": { "const": "readFailed" },
+            "satisfied": false
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "notObserved" },
+            "condition": {
+              "$ref": "#/$defs/singleLineText",
+              "type": "string",
+              "minLength": 1
+            },
+            "elapsedMs": false,
+            "satisfied": false
+          },
+          "required": [
+            "state",
+            "condition"
+          ]
+        }
+      ]
+    },
+    "operationFocus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "observed" },
+            "focusedControl": { "$ref": "#/$defs/nodeId" },
+            "capture": { "$ref": "#/$defs/focusCapture" }
+          },
+          "required": [
+            "state",
+            "focusedControl"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "noFocus" },
+            "focusedControl": false,
+            "capture": false
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "readFailed" },
+            "focusedControl": false,
+            "capture": false
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "notObserved" },
+            "focusedControl": false,
+            "capture": false
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "operationStep": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/nodeId" },
+        "key": {
+          "$ref": "#/$defs/singleLineText",
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "enum": [
+            "navigate",
+            "activate",
+            "open-dialog",
+            "close-dialog"
+          ]
+        },
+        "focusBefore": { "$ref": "#/$defs/operationFocus" },
+        "focusAfter": { "$ref": "#/$defs/operationFocus" },
+        "wait": { "$ref": "#/$defs/operationWait" }
+      },
+      "required": [
+        "id",
+        "key",
+        "action",
+        "focusBefore",
+        "focusAfter"
+      ],
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "observed" },
+            "succeeded": { "type": "boolean" },
+            "target": { "$ref": "#/$defs/nodeId" },
+            "dialog": { "$ref": "#/$defs/nodeId" }
+          },
+          "required": [
+            "state",
+            "succeeded"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "readFailed" },
+            "succeeded": false,
+            "target": false,
+            "dialog": false
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "notObserved" },
+            "succeeded": false,
+            "target": false,
+            "dialog": false
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
+    "operation": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "complete",
+            "incomplete"
+          ]
+        },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/operationStep" }
+        },
+        "wait": { "$ref": "#/$defs/operationWait" },
+        "policy": false,
+        "requiredControls": false,
+        "requiredNodes": false,
+        "requiredRules": false
+      },
+      "required": [
+        "state",
+        "steps",
+        "wait"
+      ]
+    },
+    "control": {
+      "type": "object",
+      "properties": {
+        "id": { "$ref": "#/$defs/nodeId" },
+        "text": { "$ref": "#/$defs/textMeasurement" },
+        "accessibility": { "$ref": "#/$defs/accessibility" },
+        "resourceLookups": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/resourceLookup" },
+          "minItems": 0
+        },
+        "focus": { "$ref": "#/$defs/focus" },
+        "foreground": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$"
+        },
+        "ellipsisAllowed": false,
+        "singleLine": false
+      },
+      "required": [
+        "id"
+      ],
+      "anyOf": [
+        { "required": ["text"] },
+        { "required": ["accessibility"] },
+        { "required": ["resourceLookups"] },
+        { "required": ["focus"] },
+        { "required": ["foreground"] },
+        { "required": ["background"] }
+      ]
+    }
+  }
+}
