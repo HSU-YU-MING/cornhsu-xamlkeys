@@ -607,6 +607,81 @@
         "wait"
       ]
     },
+    "samplePoint": {
+      "type": "object",
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+      ]
+    },
+    "colourMeasurement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "measured" },
+            "composited": { "const": true },
+            "backgroundFromTextHiddenCapture": { "const": true },
+            "sample": { "$ref": "#/$defs/samplePoint" },
+            "foreground": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "background": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          },
+          "required": [
+            "state",
+            "composited",
+            "backgroundFromTextHiddenCapture",
+            "sample",
+            "foreground",
+            "background"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "enum": ["backgroundNotUniform", "runsDisagree"] },
+            "composited": { "const": true },
+            "backgroundFromTextHiddenCapture": { "const": true },
+            "sample": { "$ref": "#/$defs/samplePoint" },
+            "foreground": false,
+            "background": false
+          },
+          "required": [
+            "state",
+            "composited",
+            "backgroundFromTextHiddenCapture",
+            "sample"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": { "const": "readFailed" },
+            "composited": false,
+            "backgroundFromTextHiddenCapture": false,
+            "sample": false,
+            "foreground": false,
+            "background": false
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
+    },
     "control": {
       "type": "object",
       "properties": {
@@ -619,6 +694,7 @@
           "minItems": 0
         },
         "focus": { "$ref": "#/$defs/focus" },
+        "colourMeasurement": { "$ref": "#/$defs/colourMeasurement" },
         "foreground": {
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$"
@@ -639,7 +715,8 @@
         { "required": ["resourceLookups"] },
         { "required": ["focus"] },
         { "required": ["foreground"] },
-        { "required": ["background"] }
+        { "required": ["background"] },
+        { "required": ["colourMeasurement"] }
       ]
     }
   }
