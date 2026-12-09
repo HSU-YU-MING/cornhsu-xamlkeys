@@ -14,14 +14,18 @@ namespace XamlKeys.Cli;
 internal static class Recorded
 {
     internal static int Run(string root, IReadOnlyList<string> screenPaths, string fingerprintPath,
-                            Config config, bool showInfo)
+                            string expectationsPath, Config config, bool showInfo)
     {
         List<ScreenRecording> screens;
         ScreenFingerprint expected;
+        Expectations list;
         try
         {
             using var fp = File.OpenRead(fingerprintPath);
             expected = ScreenRecording.ReadFingerprint(fp);
+
+            using var ex = File.OpenRead(expectationsPath);
+            list = Expectations.Read(ex, expectationsPath);
 
             screens = [];
             foreach (var path in screenPaths)
@@ -39,6 +43,31 @@ internal static class Recorded
             return 2;
         }
 
+        // 清單點名的規則這個版本給不出來 —— 清單與工具版本對不上，是輸入錯誤（exit 2）。
+        // ⚠ 不要降級成警告：清單要的那條規則沒跑，而這支照樣 exit 0 的話，
+        //   四支合起來的那份報告就少一條判定，卻看不出少了哪一條。
+        if (list.UnsupportedRules() is { Count: > 0 } unsupported)
+        {
+            Console.Error.WriteLine(
+                $"the scenario list asks {Expectations.ToolName} for rule(s) this version does not have: " +
+                string.Join(", ", unsupported.Select(Report.OneLine)) +
+                $" (this version has {Expectations.RuleName})");
+            return 2;
+        }
+
+        // 清單與畫面資料講的不是同一個情境 —— 檔案都讀得起來，但配錯了對。
+        // ⚠ 這是 exit 2 不是 exit 3：不是「量到的不可信」，是「你給錯檔了」。
+        foreach (var screen in screens)
+        {
+            if (string.Equals(screen.Combination.Scenario, list.Scenario, StringComparison.Ordinal)) continue;
+            Console.Error.WriteLine(
+                $"{Report.LineStart(screen.Path)} records scenario " +
+                $"{Report.OneLine(screen.Combination.Scenario)}, but " +
+                $"{Report.LineStart(expectationsPath)} is the list for " +
+                $"{Report.OneLine(list.Scenario)}");
+            return 2;
+        }
+
         // ⚠ 指紋對不上 = exit 3，不是 exit 2。檔案讀得起來、格式也對，但這份資料不是這些工具、
         //   這個 commit 量出來的 —— 說不出「數字變了是因為工具改了還是 App 改了」。
         foreach (var screen in screens)
@@ -47,6 +76,25 @@ internal static class Recorded
             Console.Error.WriteLine(
                 $"result is not trustworthy: the fingerprint in {Report.LineStart(screen.Path)} " +
                 $"does not match {Report.LineStart(fingerprintPath)}");
+            return 3;
+        }
+
+        // 必要控制項少交 = exit 3。**這是整個情境清單最重要的一格。**
+        // 匯出端自己說它交了幾個控制項，少交一個，這支只會看到「沒有那個控制項的查找紀錄」，
+        // 也就是什麼都沒看到 -- 然後 0 筆違規、exit 0。讓匯出端決定要稽核什麼，
+        // 漏掉一個就能讓檢查通過（共用格式文件的關卡 5）。
+        //
+        // ⚠ 這跟四種 LookupGap 不是同一件事，所以不走「一條都不擋版」那條規矩：
+        //   那四種是「這一次查找評不了」，而這一種是「版本控制裡指名要有的控制項根本沒出現」。
+        //   單位是版本控制的那張清單（少一個就是真的沒收到），同 XamlA11y 的 recording 入口。
+        foreach (var screen in screens)
+        {
+            var missing = list.MissingFrom(screen.Controls.Select(c => c.Id));
+            if (missing.Count == 0) continue;
+            Console.Error.WriteLine(
+                $"result is not trustworthy: {Report.LineStart(screen.Path)} is missing " +
+                $"{missing.Count} control(s) that {Report.LineStart(expectationsPath)} requires: " +
+                string.Join(", ", missing.Select(Report.OneLine)));
             return 3;
         }
 
@@ -64,13 +112,23 @@ internal static class Recorded
         }
 
         var result = LookupAudit.Run(screens, statics.CollectedReferences);
-        Print(result, showInfo);
+        Print(result, list, showInfo);
         return Decide(result);
     }
 
-    private static void Print(LookupResultSet r, bool showInfo)
+    private static void Print(LookupResultSet r, Expectations list, bool showInfo)
     {
         var o = Console.Out;
+
+        // ⚠ 清單裡沒有 requiredControls 的時候一定要說出來。缺那一段不是輸入錯誤
+        //   （上游沒有綱要，也沒宣告它必填），但缺著就沒有任何東西在擋「匯出端少交控制項」,
+        //   而那正是這個入口最容易被騙過去的地方。不說的話，使用者會以為上面那道門有在守。
+        //   ⚠ 不要改成 exit 3：清單沒寫那一段的專案會每天紅，然後把這個入口關掉（憲法第 4 條）。
+        o.WriteLine(list.NamesNoRequiredControls
+            ? $"scenario: {Report.OneLine(list.Scenario)}  " +
+              "(the list names no required controls, so nothing here checks for a short recording)"
+            : $"scenario: {Report.OneLine(list.Scenario)}  " +
+              $"({list.RequiredControls.Count} required control(s) present in every recording)");
         o.WriteLine($"screens: {r.Themes.Count} theme(s) recorded " +
                     $"({string.Join(", ", r.Themes.Select(Report.OneLine))})");
         o.WriteLine($"recorded lookups: {r.Decided} decided, {r.ReportedUnknown} reported unknown");

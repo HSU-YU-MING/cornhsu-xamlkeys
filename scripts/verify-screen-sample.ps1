@@ -30,7 +30,8 @@ $screens = Join-Path $repo 'samples/demo-screens'
 $actual = (& dotnet $dll.FullName (Join-Path $repo 'samples/demo') `
     --screen (Join-Path $screens 'main-window-light.json') `
     --screen (Join-Path $screens 'main-window-dark.json') `
-    --expect-fingerprint (Join-Path $screens 'expected-fingerprint.json') 2>&1 | Out-String
+    --expect-fingerprint (Join-Path $screens 'expected-fingerprint.json') `
+    --expectations (Join-Path $screens 'expectations.json') 2>&1 | Out-String
 ).Replace("`r`n", "`n").TrimEnd()
 
 # 示範資料刻意含一筆真的查找失敗，所以預期 exit 1 —— 那正是守門員該有的行為。

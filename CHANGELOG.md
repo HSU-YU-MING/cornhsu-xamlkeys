@@ -12,7 +12,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 ### Added
 
 - **A second entry that reads what the running app actually looked up.** `--screen <path>`
-  (repeatable, one file per theme) with `--expect-fingerprint <path>` reads the shared screen format's
+  (repeatable, one file per theme) with `--expect-fingerprint <path>` and `--expectations <path>`
+  reads the shared screen format's
   `controls[].resourceLookups` and reports to the console only. A lookup the exporter recorded as
   `NotFound` is a violation and gates; everything else is counted and never gates:
   `reported-unknown` (the exporter could not tell), `key-never-observed` (something references the key
@@ -30,6 +31,32 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   (`--json`, `--sarif`, `--html`, `--md`, `--msbuild`, `--baseline`, `--write-baseline`, `--stale`)
   are a usage error with `--screen` rather than being silently ignored. A fingerprint that does not
   match, or a run that decided nothing at all, is exit 3.
+
+- **`--expectations <path>`: the version-controlled scenario list, and it is required with `--screen`.**
+  Reads `scenario`, `requiredControls` and `requiredRules.XamlKeys` from the shared format
+  (upstream sample: `samples/screens/expectations.json`).
+
+  **Why it is not optional.** The recording comes from the exporter, and the exporter also decides
+  how many controls to put in it. Leave one out and this tool simply sees nothing for that control:
+  no violations, exit 0. Verified on 2026-12-09 by dropping one of the two controls from the demo
+  recording -- exit 0, with a **matching fingerprint**, because the fingerprint records the commit,
+  the exporter and the hashes of the input files, not how many controls were handed over. So the
+  controls that must be there are named in a version-controlled list, not by the data under audit.
+
+  - A recording missing a required control is **exit 3** (the result cannot be trusted), and every
+    missing id is named. The unit here is the version-controlled list -- one absent entry means it
+    really was not handed over -- which is why this is exit 3 and not one of the `LookupGap` counters
+    that never gate.
+  - A list whose `scenario` does not match the recording is **exit 2**: the files are readable, they
+    were just paired wrong.
+  - A list that asks `requiredRules.XamlKeys` for a rule this version does not have is **exit 2**.
+    Other tools' columns are ignored, so one table really can be shared by all four.
+  - A list with no `requiredControls` at all is accepted (upstream has no schema for this file and
+    does not declare the field required), but **the first line of the report says so**: nothing is
+    checking for a short recording. It is deliberately not exit 3 -- a gate that fires every day for
+    projects whose list omits the field is a gate that gets switched off.
+
+  Only the console output changed (one new first line), gated by `scripts/verify-screen-sample.ps1`.
 
 - `Analyzer.Run` takes an optional `collectReferences`; with it, `AnalysisResult.CollectedReferences`
   holds every reference. Off by default — on a large project that is tens of thousands of entries.

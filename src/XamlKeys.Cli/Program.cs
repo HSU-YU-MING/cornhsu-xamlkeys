@@ -29,6 +29,7 @@ var includeTests = false;
 var excludes = new List<string>();
 var screens = new List<string>();
 string? fingerprintPath = null;
+string? expectationsPath = null;
 
 for (var i = 0; i < args.Length; i++)
 {
@@ -74,6 +75,10 @@ for (var i = 0; i < args.Length; i++)
         case "--expect-fingerprint":
             if (Value(args, ref i, "--expect-fingerprint") is not { } efp) return 2;
             fingerprintPath = efp; break;
+
+        case "--expectations":
+            if (Value(args, ref i, "--expectations") is not { } exp) return 2;
+            expectationsPath = exp; break;
 
         case "--exclude":
             if (Value(args, ref i, "--exclude") is not { } ex) return 2;
@@ -199,17 +204,24 @@ if (autoDiscoveredConfig is not null && config.HasOverrides)
 // ── 畫面查找紀錄的入口 ────────────────────────────────────────────────────
 // ⚠ 放在這裡（設定讀完、靜態掃描之前）是刻意的：它要用同一份設定，但不跑靜態報告。
 //   一次執行只做一種稽核 —— 兩種結果共用一個退出碼的話，使用者看不出擋版的是哪一邊。
-if (screens.Count > 0 || fingerprintPath is not null)
+if (screens.Count > 0 || fingerprintPath is not null || expectationsPath is not null)
 {
+    if (screens.Count == 0)
+    {
+        Console.Error.WriteLine("--expect-fingerprint and --expectations only apply to --screen <path>");
+        return 2;
+    }
     if (fingerprintPath is null)
     {
         // ⚠ 指紋不是選填。沒有它就說不出「數字變了是因為工具改了，還是因為 App 改了」。
         Console.Error.WriteLine("--screen needs --expect-fingerprint <path> (the fingerprint is what makes the numbers comparable)");
         return 2;
     }
-    if (screens.Count == 0)
+    if (expectationsPath is null)
     {
-        Console.Error.WriteLine("--expect-fingerprint only applies to --screen <path>");
+        // ⚠ 情境清單不是選填。沒有它，匯出端少交一個控制項就是這支什麼都沒看到 -> 0 筆違規、exit 0。
+        //   必要控制項必須由版本控制裡的清單指定，不是由被稽核的資料自己指定。
+        Console.Error.WriteLine("--screen needs --expectations <path> (the version-controlled list says which controls must be there)");
         return 2;
     }
 
@@ -236,7 +248,7 @@ if (screens.Count > 0 || fingerprintPath is not null)
         return 2;
     }
 
-    return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, config, showInfo);
+    return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, expectationsPath, config, showInfo);
 }
 
 var result = Analyzer.Run(root, config);
@@ -411,9 +423,12 @@ static void PrintUsage(TextWriter o)
           --dialect wpf|winui      merge-order dialect (default: detected from the project files)
           --min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
           --screen <path>          audit the resource lookups recorded in this screen file
-                                   (repeatable: one file per theme; needs --expect-fingerprint)
+                                   (repeatable: one file per theme; needs --expect-fingerprint
+                                   and --expectations)
           --expect-fingerprint <path>
                                    the independently supplied fingerprint the screen files must match
+          --expectations <path>    the version-controlled scenario list: which scenario this is and
+                                   which controls every recording must contain
           --exclude <fragment>     skip paths containing this fragment (repeatable)
           --include-tests          also scan test projects and fixture folders
           --show-info              also print info-level findings

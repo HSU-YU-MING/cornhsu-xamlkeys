@@ -359,9 +359,13 @@ public class RecordedLookupHostileInputTests : IDisposable
         File.WriteAllText(fingerprint, JsonDocument.Parse(File.ReadAllText(Path.Combine(Shared, "pass.json")))
             .RootElement.GetProperty("fingerprint").GetRawText());
 
+        var list = Path.Combine(_dir.FullName, "expectations.json");
+        File.WriteAllText(list, """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
+
+        string[] tail = ["--expect-fingerprint", fingerprint, "--expectations", list];
         string[] args = flag is "--msbuild"
-            ? [_dir.FullName, "--screen", screen, "--expect-fingerprint", fingerprint, flag]
-            : [_dir.FullName, "--screen", screen, "--expect-fingerprint", fingerprint, flag,
+            ? [_dir.FullName, "--screen", screen, ..tail, flag]
+            : [_dir.FullName, "--screen", screen, ..tail, flag,
                Path.Combine(_dir.FullName, "out.txt")];
 
         var (exit, stdout, stderr) = RunCli(args);

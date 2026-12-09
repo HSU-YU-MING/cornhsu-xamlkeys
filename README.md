@@ -132,10 +132,12 @@ Given a recording of the app's resource lookups in the [shared screen
 format](schemas/screen.schema.json), `--screen` audits that:
 
 ```powershell
-xamlkeys ./src --screen light.json --screen dark.json --expect-fingerprint fingerprint.json
+xamlkeys ./src --screen light.json --screen dark.json \
+  --expect-fingerprint fingerprint.json --expectations expectations.json
 ```
 
 ```text
+scenario: main-window  (2 required control(s) present in every recording)
 screens: 2 theme(s) recorded (dark, light)
 recorded lookups: 2 decided, 2 reported unknown
   !! FAIL SharedBrush  not found at runtime  [dark]  page-background
@@ -158,6 +160,18 @@ The report points at **the lookup**, not at the key: the line above says the dar
 same definition is perfectly fine in light, and pointing at `SharedBrush` would send you to edit it.
 A key referenced from several places lists every candidate rather than picking one, and a key whose
 name is built at runtime still reports the failure — just without a source location.
+
+Both extra files are required, and neither is a formality. The **fingerprint** is what makes the
+numbers comparable: without it, a change in the output cannot be attributed to the tool or to the app.
+The **scenario list** is what makes a green result mean anything: the recording comes from the
+exporter, and the exporter also decides how many controls to put in it. Leave one out and this tool
+simply sees nothing for that control -- no violations, exit 0. So the controls that must be there are
+named in a version-controlled list, not by the data under audit; a recording that is missing one is
+exit 3. The fingerprint does not cover this: it records the commit, the exporter and the hashes of the
+input files, so a short recording can carry a perfectly matching fingerprint.
+
+If the list names no required controls at all, the first line of the report says so -- nothing is
+checking for a short recording, and you should be able to see that rather than assume otherwise.
 
 The scan root is still required: the static references are what link a recorded lookup back to source.
 `--fail-on` has no effect here (a recorded failure has one level — using a fallback value is not a
@@ -307,9 +321,12 @@ be able to reach `\\host\share` or the rest of the machine.
 --dialect wpf|winui      merge-order dialect (default: detected from the project files)
 --min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
 --screen <path>          audit the resource lookups recorded in this screen file
-                         (repeatable: one file per theme; needs --expect-fingerprint)
+                         (repeatable: one file per theme; needs --expect-fingerprint
+                         and --expectations)
 --expect-fingerprint <path>
                          the independently supplied fingerprint the screen files must match
+--expectations <path>    the version-controlled scenario list: which scenario this is and
+                         which controls every recording must contain
 --exclude <fragment>     skip paths containing this fragment (repeatable)
 --include-tests          also scan test projects and fixture folders
 --show-info              also print info-level findings
