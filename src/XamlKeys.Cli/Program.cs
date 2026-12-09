@@ -16,6 +16,7 @@ string? jsonPath = null;
 string? sarifPath = null;
 string? htmlPath = null;
 string? mdPath = null;
+Lang lang = Lang.En;
 string? configPath = null;
 string? baselinePath = null;
 string? writeBaselinePath = null;
@@ -55,6 +56,16 @@ for (var i = 0; i < args.Length; i++)
         case "--md":
             if (Value(args, ref i, "--md") is not { } mdp) return 2;
             mdPath = mdp; break;
+
+        case "--lang":
+            if (Value(args, ref i, "--lang") is not { } langId) return 2;
+            // 認不得的 id 是用法錯誤，不是默默退回英文 —— 那會讓使用者以為翻譯沒做。
+            if (Lang.ById(langId) is not { } picked)
+            {
+                Console.Error.WriteLine($"--lang must be one of: {Lang.Ids}");
+                return 2;
+            }
+            lang = picked; break;
 
         case "--config":
             if (Value(args, ref i, "--config") is not { } cp) return 2;
@@ -298,17 +309,17 @@ if (writeBaselinePath is not null)
     }
 }
 
-Report.WriteConsole(Console.Out, result, showInfo);
+Report.WriteConsole(Console.Out, result, showInfo, lang);
 
 if (msbuild) Report.WriteMsBuild(Console.Out, result);
 
 if (jsonPath is not null && !TryWrite(jsonPath, Report.ToJson(result, version))) return 2;
 if (sarifPath is not null && !TryWrite(sarifPath, ReportSarif.ToSarif(result, version))) return 2;
-if (htmlPath is not null && !TryWrite(htmlPath, ReportHtml.ToHtml(result, version))) return 2;
+if (htmlPath is not null && !TryWrite(htmlPath, ReportHtml.ToHtml(result, version, lang))) return 2;
 
 // 退出碼先算好（純函式，不印東西）：Markdown 的 PASS／FAIL 要跟真的退出碼一致，不能各說各話
 var exit = DecideExit(result, writeBaselinePath is not null);
-if (mdPath is not null && !TryWrite(mdPath, ReportMarkdown.ToMarkdown(result, version, exit))) return 2;
+if (mdPath is not null && !TryWrite(mdPath, ReportMarkdown.ToMarkdown(result, version, exit, lang))) return 2;
 
 // 棘輪只有在會「收緊」的時候才有意義。債還掉了卻沒人去縮 baseline,
 // 那份清單就會一直把將來的新債一起蓋住 —— 所以即使沒下 --stale 也要提一句。
@@ -338,7 +349,8 @@ if (baseline is not null)
 
 // 原因放在最後一行印（跟 0.2.0 一樣）：它是這一次執行的結論
 if (exit == 3 && result.Untrustworthy(out var untrustworthyReason))
-    Console.Error.WriteLine($"result is not trustworthy: {untrustworthyReason}");
+    Console.Error.WriteLine(lang.T("result is not trustworthy: ", "結果不能信：") +
+                            lang.Message(untrustworthyReason));
 return exit;
 
 // ── 判定 ───────────────────────────────────────────────────────────────────
@@ -414,6 +426,8 @@ static void PrintUsage(TextWriter o)
           --sarif <path>           write a SARIF 2.1.0 report (fail/warn only)
           --html <path>            write a self-contained HTML report (no scripts, no external files)
           --md <path>              write a Markdown summary (for a pull request comment)
+          --lang en|zh-Hant        language of the console, Markdown and HTML (default: en).
+                                   JSON, SARIF and MSBuild output stay English: they are read by programs
           --msbuild                also print MSBuild diagnostics for the VS error list
           --config <path>          config file (default: xamlkeys.config.json in <path>)
           --baseline <path>        only report findings that are not in this baseline

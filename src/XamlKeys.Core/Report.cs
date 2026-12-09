@@ -194,8 +194,12 @@ public static class Report
 
     // ── console ────────────────────────────────────────────────────────────
 
-    public static void WriteConsole(TextWriter o, AnalysisResult r, bool showInfo)
+    public static void WriteConsole(TextWriter o, AnalysisResult r, bool showInfo, Lang? lang = null)
     {
+        // 預設英文：既有的呼叫端（含把輸出釘在 ASCII 的那條契約測試）一個字都不必改。
+        var L = lang ?? Lang.En;
+        // note／warning／tip 一律經過它 —— 翻不到就照英文印，而漏翻由 ChineseTests 擋。
+        void Say(string line) => o.WriteLine(L.Note(line));
         var shown = r.Findings.Where(f => showInfo || f.Severity != Severity.Info).ToList();
 
         foreach (var group in shown.GroupBy(f => f.Location.File).OrderBy(g => g.Key, StringComparer.Ordinal))
@@ -204,14 +208,14 @@ public static class Report
             foreach (var f in group.OrderBy(f => f.Location.Line))
             {
                 var side = f.Side == ThemeSide.Neutral ? "" : $" [{Finding.SideSlug(f.Side)}]";
-                o.WriteLine($"  {f.Location.Line,5}  {Finding.SeveritySlug(f.Severity),-4} {Finding.KindSlug(f.Kind),-18} {OneLine(f.Message)}{side}");
+                o.WriteLine($"  {f.Location.Line,5}  {Finding.SeveritySlug(f.Severity),-4} {Finding.KindSlug(f.Kind),-18} {OneLine(L.Message(f.Message))}{side}");
             }
             o.WriteLine();
         }
 
-        o.WriteLine($"{r.XamlFiles} XAML file(s), {r.Dictionaries} dictionar(ies), " +
-                    $"{r.KeysDefined} key(s), {r.References} reference(s)");
-        o.WriteLine($"merged dictionaries resolved: {r.MergeEdgesResolved}/{r.MergeEdges} ({r.Coverage:F1}%)");
+        Say($"{r.XamlFiles} XAML file(s), {r.Dictionaries} dictionar(ies), " +
+            $"{r.KeysDefined} key(s), {r.References} reference(s)");
+        Say($"merged dictionaries resolved: {r.MergeEdgesResolved}/{r.MergeEdges} ({r.Coverage:F1}%)");
 
         var parts = new List<string>();
         foreach (FindingKind k in Enum.GetValues<FindingKind>())
@@ -219,114 +223,114 @@ public static class Report
             var n = r.Count(k);
             if (n > 0) parts.Add($"{Finding.KindSlug(k)} {n}");
         }
-        o.WriteLine(parts.Count > 0 ? string.Join(", ", parts) : "no findings");
+        o.WriteLine(parts.Count > 0 ? string.Join(", ", parts) : L.Note("no findings"));
 
         // 退化要用喊的
         if (r.LibraryKeysNotChecked > 0)
-            o.WriteLine($"note: {r.LibraryKeysNotChecked} key(s) in library projects were not checked for usage -- " +
+            Say($"note: {r.LibraryKeysNotChecked} key(s) in library projects were not checked for usage -- " +
                         $"a library's keys are its public API and are referenced by its consumers");
         if (r.UnusedDefinitions > r.Count(FindingKind.Unused))
-            o.WriteLine($"note: the {r.Count(FindingKind.Unused)} unused finding(s) cover {r.UnusedDefinitions} " +
+            Say($"note: the {r.Count(FindingKind.Unused)} unused finding(s) cover {r.UnusedDefinitions} " +
                         $"definition(s) -- a key name defined in several dictionaries is reported once");
         if (r.LibraryUnresolvedReferences > 0)
-            o.WriteLine($"note: {r.LibraryUnresolvedReferences} reference(s) in library projects resolve to nothing " +
+            Say($"note: {r.LibraryUnresolvedReferences} reference(s) in library projects resolve to nothing " +
                         $"in their own project; a consumer may supply them, so they are not gated");
         if (r.RuntimeSelectedFamilyFiles > 0)
-            o.WriteLine($"note: {r.RuntimeSelectedFamilyFiles} unmerged dictionar(ies) look like a runtime-selected " +
+            Say($"note: {r.RuntimeSelectedFamilyFiles} unmerged dictionar(ies) look like a runtime-selected " +
                         $"family (same directory, near-identical key sets) and were not reported as orphans");
         if (r.VariantDictionaryGroups > 0)
-            o.WriteLine($"note: {r.VariantDictionaryGroups} dictionary pair(s) look like locale/theme variants " +
+            Say($"note: {r.VariantDictionaryGroups} dictionary pair(s) look like locale/theme variants " +
                         $"(near-identical key sets) and were not reported as shadowing");
         if (r.FrameworkProvided > 0)
-            o.WriteLine($"note: {r.FrameworkProvided} reference(s) resolve to keys the UI framework or a bundled theme list provides");
+            Say($"note: {r.FrameworkProvided} reference(s) resolve to keys the UI framework or a bundled theme list provides");
         if (r.Config.DialectMixed)
-            o.WriteLine("note: this tree contains both WPF and WinUI projects, whose merge order is opposite; " +
+            Say("note: this tree contains both WPF and WinUI projects, whose merge order is opposite; " +
                         "each dictionary was resolved with its own project's rules");
         if (r.CrossProjectReferences > 0)
-            o.WriteLine($"note: {r.CrossProjectReferences} reference(s) point at keys defined in another project " +
+            Say($"note: {r.CrossProjectReferences} reference(s) point at keys defined in another project " +
                         $"in this tree -- their scope was not checked");
         if (r.TestFilesExcluded > 0)
-            o.WriteLine($"note: {r.TestFilesExcluded} XAML file(s) under test paths were skipped " +
+            Say($"note: {r.TestFilesExcluded} XAML file(s) under test paths were skipped " +
                         $"(set includeTests in the config to scan them)");
         if (r.KnownThemeSources.Count > 0)
-            o.WriteLine($"note: {r.KnownThemeSources.Count} merged theme(s) are read from bundled key lists ({string.Join(", ", r.ThemePacksInUse.Order(StringComparer.Ordinal).DefaultIfEmpty("winui"))}) " +
+            Say($"note: {r.KnownThemeSources.Count} merged theme(s) are read from bundled key lists ({string.Join(", ", r.ThemePacksInUse.Order(StringComparer.Ordinal).DefaultIfEmpty("winui"))}) " +
                         $"-- counted as resolved; keys not on a list are still external");
         if (r.ExternalSources.Count > 0)
-            o.WriteLine($"note: {r.ExternalSources.Count} merged dictionar(ies) could not be read -- " +
+            Say($"note: {r.ExternalSources.Count} merged dictionar(ies) could not be read -- " +
                         $"'unused' results are incomplete for keys they may define");
         if (r.DynamicKeySites.Count > 0)
-            o.WriteLine($"note: {r.DynamicKeySites.Count} runtime-composed resource lookup(s) in C# -- " +
+            Say($"note: {r.DynamicKeySites.Count} runtime-composed resource lookup(s) in C# -- " +
                         $"keys they reach cannot be seen statically (see 'usedAtRuntime' in the config)");
         if (r.FrameworkKeyOverrides > 0)
-            o.WriteLine($"note: {r.FrameworkKeyOverrides} key(s) redefine a key the framework itself reads (lightweight styling) " +
+            Say($"note: {r.FrameworkKeyOverrides} key(s) redefine a key the framework itself reads (lightweight styling) " +
                         $"-- not reported as unused");
         if (r.UnusedOnlyViaUnused > 0)
-            o.WriteLine($"note: {r.UnusedOnlyViaUnused} of the unused key(s) are referenced only from inside other unused resources");
+            Say($"note: {r.UnusedOnlyViaUnused} of the unused key(s) are referenced only from inside other unused resources");
         if (r.KeysMatchingComposedLookups > 0)
-            o.WriteLine($"note: {r.KeysMatchingComposedLookups} key(s) were counted as used because they match a key " +
+            Say($"note: {r.KeysMatchingComposedLookups} key(s) were counted as used because they match a key " +
                         $"that C# composes at runtime (for example $\"Icon{{name}}\")");
         if (r.KeysNamedNearDynamicLookups > 0)
-            o.WriteLine($"note: {r.KeysNamedNearDynamicLookups} key(s) were counted as used because their name appears " +
+            Say($"note: {r.KeysNamedNearDynamicLookups} key(s) were counted as used because their name appears " +
                         $"as a string in a C# file that looks resources up by variable");
         if (r.KeysNamedInCode > 0)
-            o.WriteLine($"note: {r.KeysNamedInCode} more key(s) were counted as used because their name appears as a string " +
+            Say($"note: {r.KeysNamedInCode} more key(s) were counted as used because their name appears as a string " +
                         $"elsewhere in the same project's C# (for example passed to a helper method)");
         if (r.DynamicKeysNamedInCode > 0)
-            o.WriteLine($"note: {r.DynamicKeysNamedInCode} DynamicResource reference(s) name a key no XAML defines but C# names " +
+            Say($"note: {r.DynamicKeysNamedInCode} DynamicResource reference(s) name a key no XAML defines but C# names " +
                         $"as a string (a key added to resources at runtime) -- not reported as dangling");
         if (r.LibraryKeyOverrides > 0)
-            o.WriteLine($"note: {r.LibraryKeyOverrides} key(s) belong to a library and are redefined to restyle it " +
+            Say($"note: {r.LibraryKeyOverrides} key(s) belong to a library and are redefined to restyle it " +
                         $"-- not reported as shadowed or unused");
         if (r.KeysMatchingComposedWrites > 0)
-            o.WriteLine($"note: {r.KeysMatchingComposedWrites} reference(s) start with a prefix that C# composes keys from when it writes " +
+            Say($"note: {r.KeysMatchingComposedWrites} reference(s) start with a prefix that C# composes keys from when it writes " +
                         $"resources (Resources[\"Language_\" + key] = ...) -- not reported as dangling");
         if (r.KeysAddedInCode > 0)
-            o.WriteLine($"note: {r.KeysAddedInCode} reference(s) name a key that C# adds to resources (Resources.Add) -- not reported as dangling");
+            Say($"note: {r.KeysAddedInCode} reference(s) name a key that C# adds to resources (Resources.Add) -- not reported as dangling");
         if (r.KeysResolvedThroughHosts > 0)
-            o.WriteLine($"note: {r.KeysResolvedThroughHosts} DynamicResource reference(s) in a UserControl resolve in every place " +
+            Say($"note: {r.KeysResolvedThroughHosts} DynamicResource reference(s) in a UserControl resolve in every place " +
                         $"the control is put in XAML -- not reported as out-of-scope");
         if (r.ConditionalAlternatives > 0)
-            o.WriteLine($"note: {r.ConditionalAlternatives} key(s) are defined twice under complementary conditional-XAML namespaces " +
+            Say($"note: {r.ConditionalAlternatives} key(s) are defined twice under complementary conditional-XAML namespaces " +
                         $"(IsApiContractPresent / NotPresent) -- only one exists at runtime, not reported as duplicates");
         if (r.InlineDictionaryKeys > 0)
-            o.WriteLine($"note: {r.InlineDictionaryKeys} key(s) sit in a ResourceDictionary outside any Resources (a chart palette) -- read by that control, not reported as unused");
+            Say($"note: {r.InlineDictionaryKeys} key(s) sit in a ResourceDictionary outside any Resources (a chart palette) -- read by that control, not reported as unused");
         if (r.PlacedTeachingTips > 0)
-            o.WriteLine($"note: {r.PlacedTeachingTips} TeachingTip(s) placed in Resources open through their own IsOpen -- not reported as unused");
+            Say($"note: {r.PlacedTeachingTips} TeachingTip(s) placed in Resources open through their own IsOpen -- not reported as unused");
         if (r.DictionariesCreatedInCode > 0)
-            o.WriteLine($"note: {r.DictionariesCreatedInCode} x:Class dictionar(ies) are created in C# (new X()) -- not reported as orphans; " +
+            Say($"note: {r.DictionariesCreatedInCode} x:Class dictionar(ies) are created in C# (new X()) -- not reported as orphans; " +
                         $"where they are merged is not known, so their keys are not added to any scope");
         if (r.KeysUsedAsFields > 0)
-            o.WriteLine($"note: {r.KeysUsedAsFields} x:Name'd resource(s) are used as fields in their code-behind -- not reported as unused");
+            Say($"note: {r.KeysUsedAsFields} x:Name'd resource(s) are used as fields in their code-behind -- not reported as unused");
         if (r.LayeredOverrides > 0)
-            o.WriteLine($"note: {r.LayeredOverrides} definition(s) are overridden only by a layered theme or an optional keyed " +
+            Say($"note: {r.LayeredOverrides} definition(s) are overridden only by a layered theme or an optional keyed " +
                         $"dictionary and win where that is not applied -- not reported as shadowed");
         if (r.ShadowedButResolvedByStatic > 0)
-            o.WriteLine($"note: {r.ShadowedButResolvedByStatic} definition(s) are overridden by merge order but a StaticResource in their own " +
+            Say($"note: {r.ShadowedButResolvedByStatic} definition(s) are overridden by merge order but a StaticResource in their own " +
                         $"dictionary resolves to them at load time -- not reported as shadowed");
         if (r.StartupResources > 0)
-            o.WriteLine($"note: {r.StartupResources} App.xaml resource(s) exist to be created at startup (a Caliburn.Micro " +
+            Say($"note: {r.StartupResources} App.xaml resource(s) exist to be created at startup (a Caliburn.Micro " +
                         $"bootstrapper) -- not reported as unused");
         if (r.KeysFromControlResources > 0)
-            o.WriteLine($"note: {r.KeysFromControlResources} reference(s) on a custom control resolve in that control's own " +
+            Say($"note: {r.KeysFromControlResources} reference(s) on a custom control resolve in that control's own " +
                         $"resources -- not reported as out-of-scope");
         if (r.KeyedDictionaries > 0)
-            o.WriteLine($"note: {r.KeyedDictionaries} keyed ResourceDictionar(ies) inside a dictionary were treated as " +
+            Say($"note: {r.KeyedDictionaries} keyed ResourceDictionar(ies) inside a dictionary were treated as " +
                         $"alternatives the app picks at runtime -- their keys count as defined");
         if (r.ParseErrors.Count > 0)
-            o.WriteLine($"note: {r.ParseErrors.Count} file(s) failed to parse and were skipped");
+            Say($"note: {r.ParseErrors.Count} file(s) failed to parse and were skipped");
         if (r.InvalidIgnores.Count > 0)
-            o.WriteLine($"warning: {r.InvalidIgnores.Count} ignore comment(s) have no reason, or a commented-out element " +
+            Say($"warning: {r.InvalidIgnores.Count} ignore comment(s) have no reason, or a commented-out element " +
                         $"or text after them, and were ignored themselves -- write '<!-- xamlkeys-ignore: why -->' right before " +
                         $"the element (see summary.invalidIgnoreDetails)");
         if (r.Suppressed - r.BaselineSuppressed > 0)
-            o.WriteLine($"note: {r.Suppressed - r.BaselineSuppressed} finding(s) suppressed by ignore comments or config");
+            Say($"note: {r.Suppressed - r.BaselineSuppressed} finding(s) suppressed by ignore comments or config");
         if (r.BaselineSuppressed > 0)
-            o.WriteLine($"note: {r.BaselineSuppressed} known finding(s) hidden by the baseline");
+            Say($"note: {r.BaselineSuppressed} known finding(s) hidden by the baseline");
 
         // 第一次在舊專案上跑一定是一片紅。不講這句的話,使用者看到的是一面牆,
         // 而解法（baseline）寫在 README 裡 —— 他還沒讀到那裡就已經把工具關掉了。
         if (r.Findings.Count >= 50)
-            o.WriteLine($"tip: {r.Findings.Count} findings is a lot for a first run. " +
+            Say($"tip: {r.Findings.Count} findings is a lot for a first run. " +
                         $"Record them once with --write-baseline <path>, then use --baseline <path> " +
                         $"so that only new findings fail.");
     }

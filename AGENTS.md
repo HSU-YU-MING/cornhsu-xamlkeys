@@ -33,8 +33,28 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
 - **外部字典解析不到 → `Unknown`，不是 `NotFound`。** 這是第一不變量。
 - **方言（WPF／WinUI）由 csproj 判定，不是 XAML 寫法。** 判錯會把合併優先序整個倒過來，
   `shadowed` 的贏家與輸家對調。
-- **輸出一律 ASCII。** Windows 主控台（cp950）會把 `——` 印成亂碼。
-  `OutputContractTests.All_console_and_report_text_is_ascii` 守這條。
+- **給程式讀的輸出一律 ASCII**（JSON、SARIF、MSBuild，以及英文的主控台與 Markdown／HTML）。
+  `OutputContractTests.All_console_and_report_text_is_ascii` 守英文那一半，
+  `ChineseTests.The_machine_readable_outputs_stay_ascii_in_chinese` 守「開了 `--lang zh-Hant` 之後那三種也沒變」。
+  ⚠ **原本的理由（「cp950 會把 `——` 印成亂碼」）2026-12-10 查過，不成立**：cp950 來回轉中文與破折號都好好的，
+  而且輸出一旦重導向到檔案，.NET 不管主控台碼頁是什麼都寫 UTF-8（chcp 950／437／65001 三種都量過）。
+  真正會壞的是「輸出直接進一個放不下中文的主控台碼頁」那一種。所以這條規矩留在它真的有用的地方 ——
+  給程式讀的那三種（消費端不該需要先知道使用者挑了哪個語言），不要再拿它當「不能做中文輸出」的理由。
+
+- **中文輸出（`--lang en|zh-Hant`，`Lang.cs` + `Zh.cs`）只動主控台、Markdown、HTML。**
+  形狀與 id 跟 XamlA11y 一樣（四支要站在同一個位子）。認不得的 id 是 exit 2，不是默默退回英文。
+  - **漏翻由測試擋，不靠人看。** 主控台有 35 條 `note:`，而且多半只在某個計數器非零時才印 ——
+    `ChineseTests` 把**每一個** `int` 計數器都用反射設成非零再跑一次，拿印出來的英文逐行去問翻譯表。
+    加一條 note 忘了翻就紅。少了這道，只有讀中文的人會看到，而他們會以為那行本來就是英文。
+  - ⚠ **`Zh.cs` 的樣式不要加 `RegexOptions.NonBacktracking`。** 2026-12-10 實測：這種樣式
+    （跳脫過的字面值 + `(.+?)`）它會回報 `Success == true` 而**擷取群組是空的**，貪婪／惰性、
+    有無 `Singleline` 都一樣。不丟例外，只是每個數字從中文句子裡消失（`**有  本字典讀不到**`）。
+    改用比對逾時。⚠ XamlA11y 的 `Zh.cs` 用 NonBacktracking 是**好的**（具名群組，實測擷取得到），
+    不要照抄它那一行過來。
+  - **同一件事有三套英文說法**（主控台、Markdown、HTML 各自的措辭），所以翻譯表也是三張。
+    看起來重複，但要收斂成一種是改**英文輸出**，而那被 `verify-readme-sample.ps1` 與
+    `MarkdownReportTests` 釘著 —— 不要為了少打字去動它。
+  - 判定代號（`dangling-static` 那些）、表格欄名以外的識別字刻意不翻。
 - **`x:` 有兩個命名空間。** WPF／WinUI／Avalonia 是 `winfx/2006/xaml`，
   **.NET MAUI 是 `winfx/2009/xaml`**。寫死 2006 的那一版，MAUI 專案是 0 個鍵、
   19,157 筆假懸空。要取 `x:Key`／`x:Name` 一律走 `XamlAttr()`／`IsXamlDirective()`。
