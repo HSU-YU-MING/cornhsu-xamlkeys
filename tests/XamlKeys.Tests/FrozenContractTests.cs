@@ -25,7 +25,8 @@ public class FrozenContractTests
     [
         // ⚠ 這是窮舉的斷言：加旗標一定會動到這個陣列（0.x 還沒凍結，加法可以；1.0 之後不行）。
         // 加完要記得兩個 README 與 --help 也會被下面兩個案例檢查。
-        "--baseline", "--config", "--dialect", "--exclude", "--expect-fingerprint", "--fail-on",
+        "--baseline", "--config", "--dialect", "--exclude", "--expect-fingerprint",
+        "--expectations", "--fail-on",
         "--help", "--html", "--include-tests", "--json", "--md", "--min-coverage", "--msbuild",
         "--sarif", "--screen", "--show-info", "--stale", "--version", "--write-baseline",
     ];

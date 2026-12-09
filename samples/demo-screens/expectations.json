@@ -1,0 +1,12 @@
+{
+  "scenario": "main-window",
+  "requiredControls": [
+    "page-background",
+    "library-badge"
+  ],
+  "requiredRules": {
+    "XamlKeys": [
+      "resource-key-resolves"
+    ]
+  }
+}

@@ -501,6 +501,10 @@ public class CliContractTests : IDisposable
         var fp = Path.Combine(dir.FullName, "fingerprint.json");
         File.WriteAllText(fp, fingerprint);
 
+        // 情境清單跟指紋一樣必填：沒有它，匯出端少交一個控制項就能讓這個入口 exit 0。
+        File.WriteAllText(Path.Combine(dir.FullName, "expectations.json"),
+            """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
+
         var screen = Path.Combine(dir.FullName, "screen.json");
         File.WriteAllText(screen, $@"{{""screenFormatVersion"":1,""runId"":""11111111-1111-4111-8111-111111111111"",
           ""fingerprint"":{fingerprint},
@@ -512,11 +516,15 @@ public class CliContractTests : IDisposable
         return (dir.FullName, screen, fp);
     }
 
+    /// <summary>Fixture 寫在根目錄的那份情境清單。</summary>
+    private static string Expect(string root) => Path.Combine(root, "expectations.json");
+
     [Fact]
     public void A_recorded_lookup_that_was_found_exits_zero()
     {
         var (root, screen, fp) = Fixture("Found");
-        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp,
+                                    "--expectations", Expect(root));
         Assert.Equal(0, exit);
         Assert.Contains("1 decided", stdout);
     }
@@ -525,7 +533,8 @@ public class CliContractTests : IDisposable
     public void A_recorded_lookup_that_was_not_found_exits_one()
     {
         var (root, screen, fp) = Fixture("NotFound");
-        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp,
+                                    "--expectations", Expect(root));
         Assert.Equal(1, exit);
         Assert.Contains("not found at runtime", stdout);
     }
@@ -535,7 +544,8 @@ public class CliContractTests : IDisposable
     {
         var (root, screen, fp) = Fixture("Unknown");
         // 一次都沒判定到 → exit 3（不可信），而不是 exit 0（謊報健康）或 exit 1（沒有違規可以報）。
-        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        var (exit, stdout, _) = Run(root, "--screen", screen, "--expect-fingerprint", fp,
+                                    "--expectations", Expect(root));
         Assert.Equal(3, exit);
         Assert.Contains("reported-unknown", stdout);
         Assert.DoesNotContain("not found at runtime", stdout);
@@ -556,7 +566,7 @@ public class CliContractTests : IDisposable
         var (root, _, fp) = Fixture("Found");
         var (exit, _, err) = Run(root, "--expect-fingerprint", fp);
         Assert.Equal(2, exit);
-        Assert.Contains("only applies to --screen", err);
+        Assert.Contains("only apply to --screen", err);
     }
 
     [Fact]
@@ -564,7 +574,8 @@ public class CliContractTests : IDisposable
     {
         var (root, screen, fp) = Fixture("Found");
         // 同一個檔給兩次會讓計數變兩倍，而且看起來像「兩個主題都量過了」。
-        var (exit, _, err) = Run(root, "--screen", screen, "--screen", screen, "--expect-fingerprint", fp);
+        var (exit, _, err) = Run(root, "--screen", screen, "--screen", screen,
+                                 "--expect-fingerprint", fp, "--expectations", Expect(root));
         Assert.Equal(2, exit);
         Assert.Contains("same file twice", err);
     }
@@ -575,7 +586,8 @@ public class CliContractTests : IDisposable
         var (root, screen, fp) = Fixture("Found");
         File.WriteAllText(fp, File.ReadAllText(fp)
             .Replace("1111111111111111111111111111111111111111", new string('b', 40)));
-        var (exit, _, err) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        var (exit, _, err) = Run(root, "--screen", screen, "--expect-fingerprint", fp,
+                                    "--expectations", Expect(root));
         // ⚠ 不是 exit 2：檔案讀得起來、格式也對，但這份資料說不出是哪一版工具量的。
         Assert.Equal(3, exit);
         Assert.Contains("not trustworthy", err);
@@ -586,7 +598,8 @@ public class CliContractTests : IDisposable
     {
         var (root, screen, fp) = Fixture("Found");
         File.WriteAllText(screen, "not json at all");
-        var (exit, _, err) = Run(root, "--screen", screen, "--expect-fingerprint", fp);
+        var (exit, _, err) = Run(root, "--screen", screen, "--expect-fingerprint", fp,
+                                    "--expectations", Expect(root));
         Assert.Equal(2, exit);
         Assert.Contains("cannot read screen data", err);
     }
@@ -594,9 +607,10 @@ public class CliContractTests : IDisposable
     [Fact]
     public void The_screen_entry_still_needs_a_scan_root()
     {
-        var (_, screen, fp) = Fixture("Found");
+        var (root, screen, fp) = Fixture("Found");
         // 靜態引用是把紀錄接回原始碼位置用的，所以根目錄照樣必填。
-        var (exit, _, err) = Run("--screen", screen, "--expect-fingerprint", fp);
+        var (exit, _, err) = Run("--screen", screen, "--expect-fingerprint", fp,
+                                 "--expectations", Expect(root));
         Assert.Equal(2, exit);
         Assert.Contains("required", err);
     }

@@ -121,10 +121,12 @@ baseline 的比對鍵**刻意不含行號** —— 否則一次格式化就讓�
 把 App 的資源查找紀錄（[共用畫面格式](schemas/screen.schema.json)）餵給 `--screen`：
 
 ```powershell
-xamlkeys ./src --screen light.json --screen dark.json --expect-fingerprint fingerprint.json
+xamlkeys ./src --screen light.json --screen dark.json \
+  --expect-fingerprint fingerprint.json --expectations expectations.json
 ```
 
 ```text
+scenario: main-window  (2 required control(s) present in every recording)
 screens: 2 theme(s) recorded (dark, light)
 recorded lookups: 2 decided, 2 reported unknown
   !! FAIL SharedBrush  not found at runtime  [dark]  page-background
@@ -146,6 +148,16 @@ decided: 50.0% of the recorded lookups (2 of 4)
 報告指的是**那一次查找**，不是那個鍵：上面那行寫著深色主題，因為同一份定義在淺色下完全正常，
 指著 `SharedBrush` 只會讓你去改一個沒問題的東西。同名鍵有多個引用位置就列候選、不挑一個；
 鍵名是執行期組出來的時候照樣報那次失敗，只是沒有原始碼位置可以指。
+
+多出來的那兩個檔都是必填的，而且都不是形式。**指紋**讓數字可以比較：沒有它，輸出變了
+說不出是工具改了還是 App 改了。**情境清單**讓綠燈有意義：畫面資料是匯出端交的，而
+交幾個控制項也是匯出端決定的。少交一個，這支工具就只是看不到那個控制項的任何東西 ——
+0 筆違規、exit 0。所以「哪些控制項一定要在」由版本控制裡的清單指名，不是由被稽核的資料
+自己指名；紀錄少一個就是 exit 3。指紋擋不到這件事：它記的是 commit、匯出器與輸入檔的
+雜湊，所以一份短紀錄的指紋可以完全對得上。
+
+清單裡完全沒有點名必要控制項時，報告第一行會說出來 —— 那表示沒有東西在擋短紀錄，
+這件事應該看得到，而不是靠你假設。
 
 掃描根目錄照樣必填：靜態引用就是把紀錄接回原始碼位置的那條線。`--fail-on` 在這個入口沒有作用
 （量到的查找失敗只有一級 —— 用了備援值不是減輕的理由）；報告旗標（`--json`、`--sarif`、`--html`、
@@ -248,9 +260,12 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --dialect wpf|winui      合併順序的方言（預設：由專案檔判定）
 --min-coverage <0-100>   合併字典至少要有多少比例解析得到（預設 80）
 --screen <path>          audit the resource lookups recorded in this screen file
-                         (repeatable: one file per theme; needs --expect-fingerprint)
+                         (repeatable: one file per theme; needs --expect-fingerprint
+                         and --expectations)
 --expect-fingerprint <path>
                          the independently supplied fingerprint the screen files must match
+--expectations <path>    the version-controlled scenario list: which scenario this is and
+                         which controls every recording must contain
 --exclude <fragment>     略過路徑中含有這段文字的檔案（可重複）
 --include-tests          連測試專案與 fixture 資料夾一起掃
 --show-info              info 等級的 finding 也印出來
