@@ -1,0 +1,86 @@
+{
+  "scenario": "preferences",
+  "requiredControls": [
+    "save"
+  ],
+  "controls": {
+    "save": {
+      "ellipsisAllowed": false,
+      "singleLine": true
+    }
+  },
+  "requiredRules": {
+    "XamlContrast": [
+      "text-contrast"
+    ],
+    "XamlKeys": [
+      "resource-key-resolves"
+    ],
+    "XamlFit": [
+      "text-fits"
+    ],
+    "XamlA11y": [
+      "recorded-missing-name",
+      "task-node-unreachable",
+      "dialog-focus-not-restored"
+    ]
+  },
+  "samples": {
+    "pass.json": {
+      "text-contrast": "missing-measurement",
+      "resource-key-resolves": "pass",
+      "text-fits": "pass",
+      "recorded-missing-name": "pass",
+      "task-node-unreachable": "missing-measurement",
+      "dialog-focus-not-restored": "missing-measurement"
+    },
+    "violation.json": {
+      "text-contrast": "missing-measurement",
+      "resource-key-resolves": "rule-violation",
+      "text-fits": "rule-violation",
+      "recorded-missing-name": "rule-violation",
+      "task-node-unreachable": "missing-measurement",
+      "dialog-focus-not-restored": "missing-measurement"
+    },
+    "missing.json": {
+      "text-contrast": "missing-measurement",
+      "resource-key-resolves": "missing-measurement",
+      "text-fits": "missing-measurement",
+      "recorded-missing-name": "missing-measurement",
+      "task-node-unreachable": "missing-measurement",
+      "dialog-focus-not-restored": "missing-measurement"
+    },
+    "colours-measured.json": {
+      "text-contrast": "rule-violation",
+      "resource-key-resolves": "missing-measurement",
+      "text-fits": "missing-measurement",
+      "recorded-missing-name": "missing-measurement",
+      "task-node-unreachable": "missing-measurement",
+      "dialog-focus-not-restored": "missing-measurement"
+    },
+    "colours-only.json": {
+      "text-contrast": "missing-measurement",
+      "resource-key-resolves": "missing-measurement",
+      "text-fits": "missing-measurement",
+      "recorded-missing-name": "missing-measurement",
+      "task-node-unreachable": "missing-measurement",
+      "dialog-focus-not-restored": "missing-measurement"
+    },
+    "operation-complete.json": {
+      "text-contrast": "missing-measurement",
+      "resource-key-resolves": "pass",
+      "text-fits": "pass",
+      "recorded-missing-name": "pass",
+      "task-node-unreachable": "pass",
+      "dialog-focus-not-restored": "pass"
+    },
+    "operation-interrupted.json": {
+      "text-contrast": "missing-measurement",
+      "resource-key-resolves": "pass",
+      "text-fits": "pass",
+      "recorded-missing-name": "pass",
+      "task-node-unreachable": "missing-measurement",
+      "dialog-focus-not-restored": "missing-measurement"
+    }
+  }
+}

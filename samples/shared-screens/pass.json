@@ -1,0 +1,103 @@
+{
+  "screenFormatVersion": 1,
+  "runId": "sample-run",
+  "combination": {
+    "platform": "windows",
+    "language": "de-DE",
+    "theme": "light",
+    "size": {
+      "width": 960,
+      "height": 640
+    },
+    "scenario": "preferences",
+    "controlState": "keyboard-focused",
+    "scale": 1.25,
+    "translationMode": "real"
+  },
+  "fingerprint": {
+    "appCommit": "1111111111111111111111111111111111111111",
+    "exporterVersion": "fixture.1",
+    "inputs": [
+      {
+        "path": "Views/Preferences.xaml",
+        "sha256": "66be56f24db1fe0a"
+      },
+      {
+        "path": "Resources/Strings.de.resx",
+        "sha256": "792a778b8ba6ce3e"
+      }
+    ],
+    "tools": {
+      "XamlContrast": {
+        "version": "fixture.1",
+        "dirty": false
+      },
+      "XamlKeys": {
+        "version": "fixture.1",
+        "dirty": false
+      },
+      "XamlFit": {
+        "version": "fixture.1",
+        "dirty": false
+      },
+      "XamlA11y": {
+        "version": "fixture.1",
+        "dirty": false
+      }
+    }
+  },
+  "controls": [
+    {
+      "id": "save",
+      "text": {
+        "text": "Änderungen speichern",
+        "fontFamily": "Segoe UI",
+        "fontSize": 14,
+        "fontWeight": 600,
+        "resolvedFontRuns": [
+          { "family": "Segoe UI", "utf16Length": 20 }
+        ],
+        "requiredWidth": 146,
+        "actualWidth": 160,
+        "actualHeight": 24,
+        "lineCount": 1,
+        "clipped": false
+      },
+      "accessibility": {
+        "state": "observed",
+        "name": "Änderungen speichern",
+        "role": "button"
+      },
+      "resourceLookups": [
+        {
+          "key": "SaveLabel",
+          "result": {
+            "state": "Found"
+          }
+        }
+      ],
+      "focus": {
+        "state": "observed",
+        "capture": {
+          "focusedControl": "save",
+          "screenshot": "captures/save.png",
+          "indicatorVisible": true
+        },
+        "positiveControl": {
+          "expectedVisible": true,
+          "capture": {
+            "focusedControl": "reference-button",
+            "screenshot": "captures/reference-button.png",
+            "indicatorVisible": true
+          }
+        },
+        "wait": {
+          "condition": "Theme animation settled",
+          "elapsedMs": 250
+        }
+      },
+      "foreground": "#202020",
+      "background": "#FFFFFF"
+    }
+  ]
+}

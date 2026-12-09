@@ -36,4 +36,10 @@
     <EmbeddedResource Include="AvaloniaEditKeys.json" LogicalName="XamlKeys.Core.AvaloniaEditKeys.json" />
   </ItemGroup>
 
+
+  <ItemGroup>
+    <!-- 共用畫面格式的綱要。真相源在 XamlAudit，這裡是逐位元組的副本（verify-shared-format.sh 守著）。 -->
+    <EmbeddedResource Include="../../schemas/screen.schema.json" LogicalName="XamlKeys.Core.screen.schema.json" />
+  </ItemGroup>
+
 </Project>

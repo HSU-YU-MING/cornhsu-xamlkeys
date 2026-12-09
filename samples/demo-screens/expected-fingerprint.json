@@ -1,0 +1,32 @@
+{
+  "appCommit": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+  "exporterVersion": "demo.1",
+  "inputs": [
+    {
+      "path": "Views/MainWindow.xaml",
+      "sha256": "af4f0da4051d9cef"
+    },
+    {
+      "path": "Themes/Base.xaml",
+      "sha256": "4e8f90ce98e46dcf"
+    }
+  ],
+  "tools": {
+    "XamlContrast": {
+      "version": "1.11.1",
+      "dirty": false
+    },
+    "XamlKeys": {
+      "version": "0.4.1",
+      "dirty": false
+    },
+    "XamlFit": {
+      "version": "0.13.1",
+      "dirty": false
+    },
+    "XamlA11y": {
+      "version": "0.1.0",
+      "dirty": false
+    }
+  }
+}

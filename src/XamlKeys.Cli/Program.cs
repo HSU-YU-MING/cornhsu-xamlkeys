@@ -27,6 +27,8 @@ var showInfo = false;
 var listStale = false;
 var includeTests = false;
 var excludes = new List<string>();
+var screens = new List<string>();
+string? fingerprintPath = null;
 
 for (var i = 0; i < args.Length; i++)
 {
@@ -64,6 +66,14 @@ for (var i = 0; i < args.Length; i++)
         case "--write-baseline":
             if (Value(args, ref i, "--write-baseline") is not { } wp) return 2;
             writeBaselinePath = wp; break;
+
+        case "--screen":
+            if (Value(args, ref i, "--screen") is not { } scr) return 2;
+            screens.Add(scr); break;
+
+        case "--expect-fingerprint":
+            if (Value(args, ref i, "--expect-fingerprint") is not { } efp) return 2;
+            fingerprintPath = efp; break;
 
         case "--exclude":
             if (Value(args, ref i, "--exclude") is not { } ex) return 2;
@@ -185,6 +195,49 @@ if (autoDiscoveredConfig is not null && config.HasOverrides)
     Console.Error.WriteLine(
         $"note: using '{autoDiscoveredConfig}' found in the scanned tree; it changes severities, " +
         $"suppressions or thresholds. Pass --config explicitly to control which file is used.");
+
+// ── 畫面查找紀錄的入口 ────────────────────────────────────────────────────
+// ⚠ 放在這裡（設定讀完、靜態掃描之前）是刻意的：它要用同一份設定，但不跑靜態報告。
+//   一次執行只做一種稽核 —— 兩種結果共用一個退出碼的話，使用者看不出擋版的是哪一邊。
+if (screens.Count > 0 || fingerprintPath is not null)
+{
+    if (fingerprintPath is null)
+    {
+        // ⚠ 指紋不是選填。沒有它就說不出「數字變了是因為工具改了，還是因為 App 改了」。
+        Console.Error.WriteLine("--screen needs --expect-fingerprint <path> (the fingerprint is what makes the numbers comparable)");
+        return 2;
+    }
+    if (screens.Count == 0)
+    {
+        Console.Error.WriteLine("--expect-fingerprint only applies to --screen <path>");
+        return 2;
+    }
+
+    // 同一個檔案給兩次會讓計數變兩倍，而且看起來像「兩個主題都量過了」。
+    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var s in screens)
+    {
+        if (seen.Add(Path.GetFullPath(s))) continue;
+        Console.Error.WriteLine($"--screen was given the same file twice: {Report.OneLine(s)}");
+        return 2;
+    }
+
+    // 凍結面的報告旗標配不上這個入口的結果（理由寫在 Recorded.cs）—— 悄悄忽略更糟。
+    foreach (var (flag, given) in new (string, bool)[]
+             {
+                 ("--json", jsonPath is not null), ("--sarif", sarifPath is not null),
+                 ("--html", htmlPath is not null), ("--md", mdPath is not null),
+                 ("--baseline", baselinePath is not null), ("--write-baseline", writeBaselinePath is not null),
+                 ("--stale", listStale), ("--msbuild", msbuild),
+             })
+    {
+        if (!given) continue;
+        Console.Error.WriteLine($"{flag} is not supported with --screen (it reports recorded lookups to the console only)");
+        return 2;
+    }
+
+    return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, config, showInfo);
+}
 
 var result = Analyzer.Run(root, config);
 var version = ToolVersion();
@@ -357,11 +410,19 @@ static void PrintUsage(TextWriter o)
           --fail-on warn|fail      gate level (default: fail)
           --dialect wpf|winui      merge-order dialect (default: detected from the project files)
           --min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
+          --screen <path>          audit the resource lookups recorded in this screen file
+                                   (repeatable: one file per theme; needs --expect-fingerprint)
+          --expect-fingerprint <path>
+                                   the independently supplied fingerprint the screen files must match
           --exclude <fragment>     skip paths containing this fragment (repeatable)
           --include-tests          also scan test projects and fixture folders
           --show-info              also print info-level findings
           --version                print the tool version
           -h, --help               this text
+
+        With --screen the tool audits what the running app actually looked up, and reports to the
+        console only: a lookup the app reported as NotFound is a violation, and everything it could
+        not decide is counted but never gates. The report flags are rejected rather than ignored.
 
         Exit codes:
           0  clean

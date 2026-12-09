@@ -7,6 +7,48 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
+## [Unreleased]
+
+### Added
+
+- **A second entry that reads what the running app actually looked up.** `--screen <path>`
+  (repeatable, one file per theme) with `--expect-fingerprint <path>` reads the shared screen format's
+  `controls[].resourceLookups` and reports to the console only. A lookup the exporter recorded as
+  `NotFound` is a violation and gates; everything else is counted and never gates:
+  `reported-unknown` (the exporter could not tell), `key-never-observed` (something references the key
+  statically but this run never reached it — a dialog nobody opened), `no-lookup-section` (this exporter
+  does not record lookups) and `no-lookup-reached` (the section is there but empty).
+
+  The report is per lookup, not per key: a key found in the light theme and missing in the dark one
+  points at the dark lookup, because pointing at the key sends people to edit a definition that is
+  perfectly fine in light. A key referenced from several places lists every candidate instead of
+  picking one, and a key whose name is built at runtime still reports the failure, just without a
+  source location.
+
+  A scan root is still required — the static references are what link a recorded lookup back to source.
+  `--fail-on` has no effect here (a recorded failure has one level), and the report flags
+  (`--json`, `--sarif`, `--html`, `--md`, `--msbuild`, `--baseline`, `--write-baseline`, `--stale`)
+  are a usage error with `--screen` rather than being silently ignored. A fingerprint that does not
+  match, or a run that decided nothing at all, is exit 3.
+
+- `Analyzer.Run` takes an optional `collectReferences`; with it, `AnalysisResult.CollectedReferences`
+  holds every reference. Off by default — on a large project that is tens of thousands of entries.
+
+- Both READMEs document the new entry with a real pasted run, gated by
+  `scripts/verify-screen-sample.ps1` (with `-Update`) so it cannot go stale, and
+  `samples/demo-screens/` holds the two theme recordings it uses.
+
+- `samples/shared-screens/` now vendors XamlAudit's own regression samples byte for byte, and the
+  new tests take their expected verdicts from the vendored `expectations.json` rather than from a
+  second hand-written copy. `scripts/verify-shared-format.sh` checks all eight files against upstream.
+
+### Unchanged
+
+The static audit gives exactly the same results: the three in-house baselines are byte for byte
+identical and no existing test case was changed. `AnalysisResult.Untrustworthy` was split so that the
+merge-resolution floor (which is only about `unused`) stays in it while the reference-completeness
+checks are also callable on their own; the order the reasons are reported in is unchanged.
+
 ## [0.4.1] - 2026-11-24
 
 **Upgrading**: only the GitHub Action changed; the tool gives the same results as 0.4.0.
