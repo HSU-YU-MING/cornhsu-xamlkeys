@@ -330,6 +330,7 @@ be able to reach `\\host\share` or the rest of the machine.
 --expectations <path>    the version-controlled scenario list: which scenario this is and
                          which controls every recording must contain
 --exclude <fragment>     skip paths containing this fragment (repeatable)
+--only <file|folder>     report only these (repeatable); cannot be combined with --write-baseline
 --include-tests          also scan test projects and fixture folders
 --show-info              also print info-level findings
 ```
@@ -340,6 +341,32 @@ be able to reach `\\host\share` or the rest of the machine.
 (`--html`) in Traditional Chinese. **JSON, SARIF and MSBuild output do not change** -- those are
 read by programs, and a consumer should not have to know which language you picked. A language id
 this version does not have is a usage error (exit 2), not a silent fall back to English.
+
+### Narrowing the report
+
+`--only <file|folder>` (repeatable) reports only what you name. Unlike `--exclude`, which keeps those
+paths out of the scan entirely, `--only` still analyses the whole project — dictionaries, the places
+keys are defined and the places they are referenced are spread across it, and analysing one file alone
+would report every key in it as dangling.
+
+So the two kinds of number mean different things in an `--only` run, and the tool says so on stderr:
+
+- **findings** come only from what you named;
+- **the counts and the coverage stay project-wide**, because the merged-dictionary coverage is the
+  exit-3 gate. Narrowing its denominator to one folder would leave that gate guarding nothing — and
+  what it guards is "the tool did not actually understand this project".
+
+Two interactions are deliberately blocked or suppressed:
+
+- `--only` with `--write-baseline` is **rejected**. The baseline is a version-controlled file; one
+  written from a partial run forgets the debt everywhere else, and the next full run reports all of it
+  as new.
+- `--only` with `--baseline --stale` does **not** list stale entries. With findings narrowed to one
+  folder, every baseline entry elsewhere looks like it no longer occurs, and the message would tell you
+  to tighten the ratchet — which would delete real debt. It prints why it is staying quiet instead.
+
+An `--only` value that matches no file is **exit 2**: a typo must not turn into a run with no
+findings and a green exit.
 
 ## Known limitations
 
