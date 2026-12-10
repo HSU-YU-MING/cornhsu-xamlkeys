@@ -36,10 +36,12 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
 - **給程式讀的輸出一律 ASCII**（JSON、SARIF、MSBuild，以及英文的主控台與 Markdown／HTML）。
   `OutputContractTests.All_console_and_report_text_is_ascii` 守英文那一半，
   `ChineseTests.The_machine_readable_outputs_stay_ascii_in_chinese` 守「開了 `--lang zh-Hant` 之後那三種也沒變」。
-  ⚠ **原本的理由（「cp950 會把 `——` 印成亂碼」）2026-12-10 查過，不成立**：cp950 來回轉中文與破折號都好好的，
-  而且輸出一旦重導向到檔案，.NET 不管主控台碼頁是什麼都寫 UTF-8（chcp 950／437／65001 三種都量過）。
-  真正會壞的是「輸出直接進一個放不下中文的主控台碼頁」那一種。所以這條規矩留在它真的有用的地方 ——
-  給程式讀的那三種（消費端不該需要先知道使用者挑了哪個語言），不要再拿它當「不能做中文輸出」的理由。
+  ⚠ **原本的理由（「cp950 會把 `——` 印成亂碼」）2026-12-10 查過，不成立**：cp950 來回轉中文與破折號都好好的。
+  所以這條規矩留在它真的有用的地方 —— 給程式讀的那三種（消費端不該需要先知道使用者挑了哪個語言），
+  不要再拿它當「不能做中文輸出」的理由。
+  ⚠⚠ **但同一天寫下的「輸出一旦重導向，.NET 不管主控台碼頁都寫 UTF-8」是錯的，已經推翻**：
+  `chcp 437` 之後**導進管線也導進檔案**各量一次，中文全部是 `?`（0x3F）。Windows 上 .NET 連重導向的
+  輸出都用**主控台**的字碼頁編碼。所以 CLI 自己要設 `Console.OutputEncoding`（見下一條）。
 
 - **中文輸出（`--lang en|zh-Hant`，`Lang.cs` + `Zh.cs`）只動主控台、Markdown、HTML。**
   形狀與 id 跟 XamlA11y 一樣（四支要站在同一個位子）。認不得的 id 是 exit 2，不是默默退回英文。
@@ -51,6 +53,17 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
     有無 `Singleline` 都一樣。不丟例外，只是每個數字從中文句子裡消失（`**有  本字典讀不到**`）。
     改用比對逾時。⚠ XamlA11y 的 `Zh.cs` 用 NonBacktracking 是**好的**（具名群組，實測擷取得到），
     不要照抄它那一行過來。
+  - ⚠ **Windows 上要自己把輸出編碼設成 UTF-8，不然中文整片變 `?`。** 挑了非英文時 CLI 設
+    `Console.OutputEncoding`（無 BOM），設不起來就吞掉 —— 印得醜不能改退出碼。Windows 的主控台預設是
+    OEM 字碼頁（GitHub 的 runner 是 437），**翻譯全都對，是印出去那一刻掉的**，而看起來跟「沒做翻譯」
+    一模一樣。只在非英文時設：英文那條路一個位元都不變，`verify-readme-sample.ps1` 凍著它。
+    英文報告裡的 `—`、`→` 在那種主控台上照舊是 `?`（0.1 就在的事，不要夾帶）。
+    ⚠ **掃原始碼與用反射設計數器的那兩道守不到這件事** —— 它們都在行程**裡面**跑，而亂碼發生在**印出去**
+    那一刻。`CliContractTests.The_chinese_report_really_comes_out_in_chinese` 真的跑一次 CLI 再讀回來；
+    拿掉那一行、重建、在 `chcp 437` 下跑確認會紅，還原之後綠。
+    ⚠ 本機主控台印得出中文時這條測試兩種情況都綠 —— 真正守住它的是 CI 的 windows job。
+    XamlContrast 同一條（它的 `Program.cs` 也有這一段）；XamlFit 與 XamlA11y 是**無條件**設，
+    所以那兩支的英文破折號在 437 下也正常 —— 四支不完全一樣，刻意的（這兩支有凍結的示範輸出）。
   - **同一件事有三套英文說法**（主控台、Markdown、HTML 各自的措辭），所以翻譯表也是三張。
     看起來重複，但要收斂成一種是改**英文輸出**，而那被 `verify-readme-sample.ps1` 與
     `MarkdownReportTests` 釘著 —— 不要為了少打字去動它。

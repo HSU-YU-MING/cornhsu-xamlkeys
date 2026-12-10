@@ -31,14 +31,33 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   - `RegexOptions.NonBacktracking` **reports a successful match with empty capture groups** for these
     patterns (escaped literal text plus `(.+?)`), greedy or lazy, with or without `Singleline`. It throws
     nothing: every number simply disappears from the Chinese sentence. A match timeout is used instead.
-  - The old rule "console output must be ASCII, because cp950 mangles an em dash" turns out to be about
-    a different encoding: cp950 round-trips both Chinese and `--` fine here, and when output is redirected
-    .NET writes UTF-8 whatever the console code page is (checked at chcp 950, 437 and 65001).
-    So the ASCII rule now applies where it is load-bearing -- the machine-readable outputs -- and the
-    English console text, which has no reason to leave ASCII.
+  - The old rule "console output must be ASCII, because cp950 mangles an em dash" is about a different
+    encoding: cp950 round-trips both Chinese and `--` fine here. So the ASCII rule now applies where it
+    is load-bearing -- the machine-readable outputs -- and the English console text, which has no reason
+    to leave ASCII.
+
+    ⚠ **An earlier draft of this entry claimed that .NET writes UTF-8 whenever output is redirected,
+    whatever the console code page is. That is wrong**, and it was corrected the same week: at
+    `chcp 437`, with stdout going into a pipe, every Chinese character came out as `?`. On Windows .NET
+    encodes redirected output with the **console** code page, so the CLI now sets
+    `Console.OutputEncoding` to UTF-8 itself -- see the fix below.
+
+  **The Chinese report now really comes out in Chinese on Windows.** Picking a language other than
+  English makes the CLI set `Console.OutputEncoding` to UTF-8 without a BOM (failures are swallowed:
+  output that looks ugly must never change an exit code). Without it, Windows uses the OEM code page --
+  437 on GitHub's runners -- and the whole report came out as `?`: the **translation was fine, it was
+  lost on the way out**, which reads exactly like a translation that was never done. The English path is
+  untouched, so the frozen demo output is byte-for-byte the same; the em dash and arrows in the English
+  report are still mangled on such a console, which has been true since 0.1 and is not bundled in here.
+
+  `CliContractTests.The_chinese_report_really_comes_out_in_chinese` **runs the CLI** and reads what comes
+  back. The source-scanning guards could not see this: they work inside the process, and the mangling
+  happens on the way out. It was proved to bite by deleting the line, rebuilding and running the test at
+  `chcp 437` (red), then restoring it (green). ⚠ On a console whose code page can print Chinese the test
+  passes either way -- the Windows CI job is what actually holds this.
 
   *簡單說：多一個 `--lang zh-Hant`，主控台、Markdown 與 HTML 可以講中文；JSON／SARIF／MSBuild 不變，
-  因為那是給程式讀的。漏翻會讓測試紅。*
+  因為那是給程式讀的。漏翻會讓測試紅。Windows 的主控台還要自己設 UTF-8，不然中文整片變問號。*
 
 - **A second entry that reads what the running app actually looked up.** `--screen <path>`
   (repeatable, one file per theme) with `--expect-fingerprint <path>` and `--expectations <path>`
