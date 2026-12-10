@@ -190,6 +190,9 @@ public static class Zh
         ("the application class derives from '@', which is not in this tree; a library base class can add resources in code",
          "App 這個類別繼承自 '@'，而它不在這棵樹裡；函式庫的基底類別可以在程式碼裡加資源"),
 
+        ("no resource keys were defined in the @ XAML file(s) that were scanned -- either this project defines none, or the scan root points at a folder that has views but not the dictionaries that define their keys",
+         "掃到的 @ 個 XAML 檔裡沒有定義任何資源鍵 —— 可能這個專案本來就沒有，也可能掃描根目錄指到了只有畫面、沒有定義那些鍵的字典的那一層"),
+
         ("no XAML files were found under the scan root -- @ file(s) were skipped because they sit under test paths (set includeTests in the config to scan them)",
          "掃描根目錄底下找不到任何 XAML 檔 —— 有 @ 個檔因為在測試路徑底下而跳過了（要掃就在設定檔打開 includeTests）"),
 

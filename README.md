@@ -411,6 +411,30 @@ Two interactions are deliberately blocked or suppressed:
 An `--only` value that matches no file is **exit 2**: a typo must not turn into a run with no
 findings and a green exit.
 
+## Which frameworks it reads
+
+```bash
+xamlkeys --rules      # the frameworks section is in here, next to what it looks for
+```
+
+**This is the one tool in the set that reads more than WPF**: `WPF`, `WinUI/UWP`, `Avalonia` and
+`Xamarin.Forms`. Both `.xaml` and `.axaml` are scanned. It can read them because a resource key is
+resolved by rules that are readable in the XAML itself — no rendering, no platform, no device.
+
+Where those rules differ it follows **the dialect of the dictionary it is looking at**, not of the run,
+because one tree can mix them:
+
+| | |
+|---|---|
+| WPF, Avalonia | a merged key resolves to the **last** dictionary merged |
+| WinUI/UWP | resolves in the **inverse** of declaration order |
+| Xamarin.Forms | its device styles are keys the framework defines, so a reference to one is not dangling |
+
+**.NET MAUI's own namespace is recognised, so its files are read rather than skipped, but its
+resolution order has not been checked against the framework** — it is treated as WPF's. Claiming a
+framework without checking it is worse than not supporting it, so this is said here rather than in a
+support table.
+
 ## Known limitations
 
 Every one of these was found by running the tool over public projects — 109 of them by now (WPF, WinUI,
