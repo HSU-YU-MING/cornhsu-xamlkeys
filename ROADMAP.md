@@ -48,9 +48,12 @@
          （Simple 主題 TabbedPage 引用色盤沒有的 `ThemeForegroundMidColor`、`ThemeDisabledColor`），維護者 maxkatz6 開
          [#22857](https://github.com/AvaloniaUI/Avalonia/pull/22857)「SimpleTheme: fix missing resource on TabbedPage, DatePicker and TimePicker with unified theme tests」，
          MrJul 合併；順手修了 DatePicker／TimePicker 的同類缺鍵，並把「SolidColorBrush 的 DynamicResource 指到不存在的鍵」擴成全主題、全控制項的單元測試。
-         **維護者確認、尚未修**：[dnGrep#1554](https://github.com/dnGrep/dnGrep/issues/1554)
-         （主題化 RadioButton 焦點框的 `ControlTextBrush`，2026-11-15 doug24 回說下一版修）、
-         [PicView#453](https://github.com/Ruben2776/PicView/issues/453)
+         **第五則，2026-11-16 修掉**：[dnGrep#1554](https://github.com/dnGrep/dnGrep/issues/1554)
+         （主題化 RadioButton 焦點框引用不存在的 `ControlTextBrush`，鍵盤焦點虛線框看不到），2026-11-15 維護者 doug24 確認，
+         隔天開 [#1557](https://github.com/dnGrep/dnGrep/pull/1557)「Use control-specific theme brushes」合併：
+         焦點框改用 `Control.Foreground`，回報順帶提的 GroupBox `WindowBrush` 也改成 `GroupBox.Border`；
+         2026-12-08 隨 v5.1.15.0 發佈，版本說明列了 #1554。
+         **維護者確認、尚未修**：[PicView#453](https://github.com/Ruben2776/PicView/issues/453)
          （主題改名後留下的舊鍵名，2026-11-16 作者 Ruben2776 確認是殘留，更新 Linux 版時會改）。
          其他送出的：[lepoco/wpfui#1780](https://github.com/lepoco/wpfui/issues/1780)
          （`TreeViewItemFocusVisual`）、[microsoft/WPF-Samples#819 的留言](https://github.com/microsoft/WPF-Samples/pull/819#issuecomment-6877668604)
