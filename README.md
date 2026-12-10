@@ -329,6 +329,7 @@ be able to reach `\\host\share` or the rest of the machine.
                          the independently supplied fingerprint the screen files must match
 --expectations <path>    the version-controlled scenario list: which scenario this is and
                          which controls every recording must contain
+--rules                  print every finding kind with its id, severity and consequence
 --exclude <fragment>     skip paths containing this fragment (repeatable)
 --only <file|folder>     report only these (repeatable); cannot be combined with --write-baseline
 --include-tests          also scan test projects and fixture folders
@@ -341,6 +342,48 @@ be able to reach `\\host\share` or the rest of the machine.
 (`--html`) in Traditional Chinese. **JSON, SARIF and MSBuild output do not change** -- those are
 read by programs, and a consumer should not have to know which language you picked. A language id
 this version does not have is a usage error (exit 2), not a silent fall back to English.
+
+### Asking what it reports
+
+```bash
+xamlkeys --rules
+```
+
+No path, nothing analysed. Every finding kind with its MSBuild id, its JSON slug, its default
+severity and — the part a catalogue usually leaves out — **what happens if you ignore it**:
+
+```
+  XK0001  dangling-static     fail
+        the app throws at load: WPF raises ResourceReferenceKeyNotFoundException
+  XK0003  dangling-dynamic    warn
+        no throw: the property falls back to its default, so the screen is wrong but running
+  XK0008  external            info                  (?)
+        NOT a problem: the key may come from a dictionary this tool could not read
+```
+
+The consequence is there because the decision you are actually making is "should this stop CI",
+and that depends on the consequence, not on the definition.
+
+`(?)` marks the kinds where **the tool itself may be the one not seeing enough** — `out-of-scope`
+(the scope here is a static approximation), `unused` and `external`. It does not mean "ignorable";
+it means check this tool's field of view before blaming the code.
+
+The catalogue then prints the **trust gate**: the share of merged dictionary edges that must resolve
+or the run exits 3, and the three loosening paths that are always counted in the summary — each one
+a reason a key counts as used without this tool having seen a real lookup.
+
+With `--config <path>` it prints that file's values. An overridden severity shows **both**:
+
+```
+  XK0006  unused              fail (default warn)   (?)
+```
+
+Printing only the effective one would suggest `unused` always gates; printing only the default would
+make the catalogue disagree with the gate this run actually applies.
+
+Every analysis input is rejected rather than ignored: `xamlkeys --rules --json r.json` is exit 2.
+The catalogue is **English only** for now — asking for `--lang zh-Hant` prints a note saying so
+rather than quietly handing you English.
 
 ### Narrowing the report
 

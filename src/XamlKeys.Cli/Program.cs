@@ -29,6 +29,8 @@ var listStale = false;
 var includeTests = false;
 var excludes = new List<string>();
 var onlys = new List<string>();
+// --rules（0.5，四件套對齊）：印規則目錄就走，不掃任何東西
+var rules = false;
 var screens = new List<string>();
 string? fingerprintPath = null;
 string? expectationsPath = null;
@@ -95,6 +97,11 @@ for (var i = 0; i < args.Length; i++)
         case "--exclude":
             if (Value(args, ref i, "--exclude") is not { } ex) return 2;
             excludes.Add(ex); break;
+
+        // --rules（四件套對齊）：印規則目錄就走。刻意是旗標不是子指令 ——
+        // 裸的 rules 關鍵字會跟同名資料夾撞（第一個位置參數是掃描根）
+        case "--rules":
+            rules = true; break;
 
         // --only（四件套對齊）：全專案照舊分析，只報這些檔。可重複。
         // 刻意不做成 config 欄位：「這次只看哪裡」是當下的意圖，寫進設定檔會變成
@@ -170,6 +177,46 @@ if (lang != Lang.En)
 {
     try { Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false); }
     catch (Exception) { /* 印得醜，但不改退出碼 */ }
+}
+
+// --rules：什麼都不掃，印完就走。放在「要掃描根」之前 —— 會打這個的人就是還不知道
+// 要掃什麼，叫他先給一個路徑才能看規則表很沒道理。
+// ⚠ 判定會被設定檔覆寫，所以指了 --config 就照那份印（並同時印出預設值），
+//   不然目錄會跟這次實際的 gate 不一樣。
+if (rules)
+{
+    var other = new (bool Given, string Name)[]
+    {
+        (root is not null, "a path to scan"), (jsonPath is not null, "--json"), (sarifPath is not null, "--sarif"),
+        (htmlPath is not null, "--html"), (mdPath is not null, "--md"), (baselinePath is not null, "--baseline"),
+        (writeBaselinePath is not null, "--write-baseline"), (listStale, "--stale"), (msbuild, "--msbuild"),
+        (excludes.Count > 0, "--exclude"), (onlys.Count > 0, "--only"), (screens.Count > 0, "--screen"),
+    }.Where(x => x.Given).Select(x => x.Name).ToArray();
+    if (other.Length > 0)
+    {
+        // 悄悄忽略更糟：打 `. --rules --json r.json` 的人會以為報告寫出來了
+        Console.Error.WriteLine($"--rules prints the rule catalogue and analyses nothing -- drop {string.Join(", ", other)}");
+        return 2;
+    }
+
+    Config rulesConfig;
+    try { rulesConfig = configPath is not null ? Config.Load(configPath) : new Config(); }
+    catch (ConfigException ex) { Console.Error.WriteLine(Report.OneLine(ex.Message)); return 2; }
+    catch (FileNotFoundException) { Console.Error.WriteLine($"config not found: {configPath}"); return 2; }
+    catch (DirectoryNotFoundException) { Console.Error.WriteLine($"config not found: {configPath}"); return 2; }
+
+    // ⚠ 目錄是英文的：這個 repo 的中文是「比對印出來的英文再翻」（Zh.NoteText），
+    //   不是每條規則存一份中文。默默給英文會讓人以為翻譯壞了,所以講一句。
+    if (lang != Lang.En)
+        Console.Error.WriteLine("note: the rule catalogue is English only for now (the rule ids and slugs are English everywhere)");
+
+    // ⚠ ── 在 OEM 字碼頁的主控台上是亂碼（CI 的 runner 是 437）。這條路印完就 return，
+    //   所以在這裡設 UTF-8 不會動到任何既有輸出的位元組；設不起來就吞掉，印得醜不改退出碼。
+    try { Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false); }
+    catch (Exception) { /* 印得醜，但照舊 exit 0 */ }
+
+    Rules.Print(Console.Out, rulesConfig);
+    return 0;
 }
 
 if (root is null)
@@ -503,6 +550,10 @@ static void PrintUsage(TextWriter o)
                                    the independently supplied fingerprint the screen files must match
           --expectations <path>    the version-controlled scenario list: which scenario this is and
                                    which controls every recording must contain
+          --rules                  print what this tool reports: every finding kind with its id,
+                                   slug, default severity and what happens if you ignore it, plus
+                                   the trust gate. Analyses nothing, needs no path. With --config
+                                   it prints that file's severities and coverage floor
           --exclude <fragment>     skip paths containing this fragment (repeatable)
           --only <file|folder>     report only these (repeatable). The whole project is still
                                    analysed - dictionaries, definitions and references are spread
