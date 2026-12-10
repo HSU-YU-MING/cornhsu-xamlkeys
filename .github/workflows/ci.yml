@@ -9,6 +9,19 @@ permissions:
   contents: read
 
 jobs:
+  # 四件套對齊：XamlContrast 從一開始就有這個 job，另外三支沒有，於是風格一路漂。
+  # ⚠ 它守的是**既有一致的排版**（縮排、空白、初始化一行一個元素），不是主觀風格
+  #   —— 那些在 .editorconfig 裡留 suggestion，刻意不強制改寫。
+  # ⚠ Edit 類工具留下的縮排會被這一關擋下來，所以推之前先在本機跑 `dotnet format XamlKeys.slnx`。
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet format XamlKeys.slnx --verify-no-changes
+
   build:
     runs-on: ubuntu-24.04
     steps:
