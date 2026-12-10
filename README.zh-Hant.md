@@ -268,6 +268,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
                          the independently supplied fingerprint the screen files must match
 --expectations <path>    the version-controlled scenario list: which scenario this is and
                          which controls every recording must contain
+--rules                  印出每一種 finding 的代號、判定與後果
 --exclude <fragment>     略過路徑中含有這段文字的檔案（可重複）
 --only <file|folder>     只報這些（可重複）；不能跟 --write-baseline 併用
 --include-tests          連測試專案與 fixture 資料夾一起掃

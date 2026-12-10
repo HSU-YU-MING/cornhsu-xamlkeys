@@ -10,6 +10,35 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 ## [Unreleased]
 
 ### Added
+- **`--rules`: print what this tool reports, without analysing anything.** The last of the four
+  tools' CLI differences. Needs no path — someone typing it does not yet know what to scan — and it
+  rejects every analysis input rather than ignoring it.
+
+  Each kind carries its MSBuild id, its JSON slug, its default severity and **what happens if you
+  ignore it**, because the decision being made is "should this stop CI" and that depends on the
+  consequence, not the definition. `(?)` marks the kinds where the tool itself may be the one not
+  seeing enough (`out-of-scope`, `unused`, `external`) — not "ignorable", but "check this tool's
+  field of view before blaming the code".
+
+  It then prints the trust gate (the coverage floor behind exit 3) and the three loosening paths that
+  are always counted, each one a reason a key counts as used without a real lookup having been seen.
+
+  With `--config` it prints that file's values, and an overridden severity shows both the effective
+  and the default one: printing only the effective value would suggest `unused` always gates, and
+  printing only the default would make the catalogue disagree with the gate this run applies.
+
+  Every id, slug and default severity is read from `Report.RuleId`, `Finding.KindSlug` and
+  `Config.DefaultSeverity` rather than copied, so a rename cannot leave the catalogue disagreeing
+  with the JSON. 13 tests, one of which walks every enum value — a new kind without a consequence
+  fails the build.
+
+  **Known gap:** the catalogue is English only. This repo's Chinese works by matching the English
+  that was printed (`Zh.NoteText`), not by storing Chinese per rule, so wiring the catalogue through
+  it would demand a translation that does not exist yet. `--lang zh-Hant` prints a note saying so
+  instead of quietly handing you English. XamlA11y's `rules` is bilingual; these two are not level
+  yet.
+
+### Added
 - **`--only <file|folder>`: report only part of the project** (repeatable). The last path-filtering
   difference between the four tools in the set — `--exclude` was already here.
 

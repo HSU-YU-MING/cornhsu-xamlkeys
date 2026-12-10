@@ -1,0 +1,172 @@
+using Core = XamlKeys.Core;
+
+namespace XamlKeys.Tests;
+
+/// <summary>
+/// <c>--rules</c>（0.5）：規則目錄。四件套對齊那一項。
+///
+/// 守三件事：
+///   1. 目錄不能跟報告漂開 —— 代號、slug 與預設判定都要是別處那一份真相源吐出來的。
+///      新增一個 FindingKind 而忘了寫後果，這裡會紅。
+///   2. 設定檔覆寫判定時要同時印生效值與預設值 —— 只印一個，目錄就跟這次的 gate 不一樣。
+///   3. 它不分析，所以任何分析的輸入都是用法錯誤。
+/// </summary>
+public class RulesTests : IDisposable
+{
+    private readonly List<DirectoryInfo> _dirs = [];
+
+    public void Dispose()
+    {
+        foreach (var d in _dirs)
+            try { d.Delete(true); } catch (IOException) { /* 另一個行程還握著就算了 */ }
+    }
+
+    private DirectoryInfo Temp()
+    {
+        var d = Directory.CreateTempSubdirectory("xamlkeys-rules");
+        _dirs.Add(d);
+        return d;
+    }
+
+    // 以子行程跑真的 xamlkeys.dll：旗標解析與判定順序只存在於 Program.cs，Core 的單元測試碰不到
+    private static (int Exit, string Out, string Err) Run(params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
+        };
+        psi.ArgumentList.Add(TestPaths.CliDll);
+        foreach (var a in args) psi.ArgumentList.Add(a);
+
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEnd();
+        var stderr = p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        return (p.ExitCode, stdout, stderr);
+    }
+
+    [Fact]
+    public void It_prints_and_exits_zero_without_a_path_to_scan()
+    {
+        var (exit, stdout, err) = Run("--rules");
+        Assert.Equal(0, exit);
+        Assert.Contains("x:Key", stdout, StringComparison.Ordinal);
+        Assert.Equal("", err);
+    }
+
+    [Fact] // ⚠ 新增一種 finding 而忘了寫後果，這條會紅。那正是它存在的理由
+    public void Every_finding_kind_is_in_the_catalogue_with_its_id_and_slug()
+    {
+        var text = Run("--rules").Out;
+        foreach (Core.FindingKind k in Enum.GetValues<Core.FindingKind>())
+        {
+            Assert.Contains(Core.Report.RuleId(k), text, StringComparison.Ordinal);
+            Assert.Contains(Core.Finding.KindSlug(k), text, StringComparison.Ordinal);
+            Assert.NotEqual("", Core.Rules.Consequence(k));
+        }
+    }
+
+    [Fact] // 預設判定是從 Config.DefaultSeverity 來的，不是這裡抄一份
+    public void Each_kind_shows_its_default_severity()
+    {
+        var text = Run("--rules").Out;
+        foreach (Core.FindingKind k in Enum.GetValues<Core.FindingKind>())
+        {
+            var line = text.Split('\n').FirstOrDefault(l => l.Contains(Core.Finding.KindSlug(k), StringComparison.Ordinal)
+                                                            && l.Contains(Core.Report.RuleId(k), StringComparison.Ordinal));
+            Assert.NotNull(line);
+            Assert.Contains(Core.Finding.SeveritySlug(Core.Config.DefaultSeverity(k)), line, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact] // 憲法第 2 條：使用者要分得開「你寫錯了」與「我看不到」
+    public void Kinds_that_may_be_the_tools_own_blind_spot_are_marked()
+    {
+        var text = Run("--rules").Out;
+        Assert.Contains("(?)", text, StringComparison.Ordinal);
+        Assert.Contains("may be the one not seeing enough", text, StringComparison.Ordinal);
+
+        var all = Enum.GetValues<Core.FindingKind>();
+        Assert.Contains(all, Core.Rules.MayBeOurBlindSpot);
+        Assert.Contains(all, k => !Core.Rules.MayBeOurBlindSpot(k));
+
+        // external 是最容易被讀成「過了」的那一種，所以它一定要標
+        Assert.True(Core.Rules.MayBeOurBlindSpot(Core.FindingKind.External));
+    }
+
+    [Fact] // ⚠ 重點：只印生效值，使用者會以為 unused 本來就擋；只印預設值更糟 ——
+           // 目錄會跟這次實際的 gate 不一樣
+    public void An_overridden_severity_shows_both_the_effective_and_the_default_value()
+    {
+        var dir = Temp();
+        var cfg = Path.Combine(dir.FullName, "c.json");
+        File.WriteAllText(cfg, """{ "severities": { "unused": "fail" } }""");
+
+        var text = Run("--rules", "--config", cfg).Out;
+        var line = text.Split('\n').First(l => l.Contains("unused", StringComparison.Ordinal)
+                                               && l.Contains("XK0006", StringComparison.Ordinal));
+        Assert.Contains("fail", line, StringComparison.Ordinal);
+        Assert.Contains("default warn", line, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_trust_gate_shows_the_configured_coverage_floor()
+    {
+        Assert.Contains("At least 80%", Run("--rules").Out, StringComparison.Ordinal);
+
+        var dir = Temp();
+        var cfg = Path.Combine(dir.FullName, "c.json");
+        File.WriteAllText(cfg, """{ "minCoverage": 95 }""");
+        Assert.Contains("At least 95%", Run("--rules", "--config", cfg).Out, StringComparison.Ordinal);
+    }
+
+    [Fact] // 三條放寬的路一定要在目錄裡：它們是「鍵算有人用，而工具沒看到真的查找」
+    public void The_catalogue_names_the_loosening_paths_and_the_exit_3_gate()
+    {
+        var text = Run("--rules").Out;
+        Assert.Contains("loosening paths", text, StringComparison.Ordinal);
+        Assert.Contains("not trustworthy", text, StringComparison.Ordinal);
+        Assert.Contains("is not a pass", text, StringComparison.Ordinal);
+    }
+
+    [Theory] // 默默忽略更糟：打 `. --rules --json r.json` 的人會以為報告寫出來了
+    [InlineData("--json", "r.json")]
+    [InlineData("--baseline", "b.json")]
+    [InlineData("--only", "Views")]
+    public void It_rejects_analysis_inputs(string flag, string value)
+    {
+        var (exit, _, err) = Run("--rules", flag, value);
+        Assert.Equal(2, exit);
+        Assert.Contains("analyses nothing", err, StringComparison.Ordinal);
+        Assert.Contains(flag, err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_path_to_scan_with_rules_is_an_error_too()
+    {
+        var (exit, _, err) = Run("--rules", TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("a path to scan", err, StringComparison.Ordinal);
+    }
+
+    [Fact] // 默默給英文會讓人以為翻譯壞了（這個 repo 的中文是比對英文再翻，不是每條存一份）
+    public void Asking_for_chinese_says_the_catalogue_is_english_only()
+    {
+        var (exit, stdout, err) = Run("--rules", "--lang", "zh-Hant");
+        Assert.Equal(0, exit);
+        Assert.Contains("English only", err, StringComparison.Ordinal);
+        Assert.Contains("x:Key", stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_config_that_cannot_be_read_is_still_an_error()
+    {
+        var (exit, _, err) = Run("--rules", "--config",
+                                 Path.Combine(Path.GetTempPath(), "xk-no-such-config.json"));
+        Assert.Equal(2, exit);
+        Assert.Contains("config", err, StringComparison.OrdinalIgnoreCase);
+    }
+}
