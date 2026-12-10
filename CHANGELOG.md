@@ -45,11 +45,18 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   with the JSON. 13 tests, one of which walks every enum value — a new kind without a consequence
   fails the build.
 
-  **Known gap:** the catalogue is English only. This repo's Chinese works by matching the English
-  that was printed (`Zh.NoteText`), not by storing Chinese per rule, so wiring the catalogue through
-  it would demand a translation that does not exist yet. `--lang zh-Hant` prints a note saying so
-  instead of quietly handing you English. XamlA11y's `rules` is bilingual; these two are not level
-  yet.
+  **The catalogue is bilingual**: `--rules --lang zh-Hant` prints it in Traditional Chinese. The ids,
+  slugs, severities and framework names stay English — they are identifiers, the JSON, SARIF, baseline
+  keys and CI scripts match on them, and a double-width translation would break the columns.
+
+  It deliberately does **not** go through `Zh`, the table this repo's report translation uses. That
+  table exists because most of a report's sentences print only when some counter is non-zero, so
+  finding them means scanning the source; the catalogue prints all of itself on every run. English and
+  Chinese therefore sit side by side in the same `Lang.T` call, which keeps them from drifting apart
+  and lets each language wrap its own way — Chinese is double-width, so wrapping it at the English
+  line breaks leaves every line half a sentence. The gate is the other way round from the report's:
+  a line that comes out **identical in both languages** must be one of the identifier rows, so adding
+  English prose without Chinese fails the build. This brings it level with XamlA11y's `rules`.
 - **`--only <file|folder>`: report only part of the project** (repeatable). The last path-filtering
   difference between the four tools in the set — `--exclude` was already here.
 

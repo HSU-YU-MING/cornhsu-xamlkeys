@@ -277,9 +277,13 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 
 ### 中文輸出
 
-`--lang zh-Hant` 會讓主控台的報告、Markdown 摘要（`--md`）與 HTML 報告（`--html`）講繁體中文。
+`--lang zh-Hant` 會讓主控台的報告、Markdown 摘要（`--md`）、HTML 報告（`--html`）與規則目錄
+（`--rules`）講繁體中文。
 **JSON、SARIF 與 MSBuild 的輸出不會變** —— 那是給程式讀的，而消費端不該需要先知道你挑了哪個語言。
 給一個這個版本沒有的語言代號是用法錯誤（exit 2），不是默默退回英文。
+
+規則目錄裡的代號、slug、判定與框架名**刻意留英文**：那些是識別字（JSON、SARIF、baseline 的鍵與
+CI 腳本比對的就是它們），而且那幾欄是對齊的，中文是雙寬字、翻了欄就歪了。
 
 ## 它讀哪些框架
 

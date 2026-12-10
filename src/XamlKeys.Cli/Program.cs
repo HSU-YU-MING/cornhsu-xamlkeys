@@ -205,17 +205,12 @@ if (rules)
     catch (FileNotFoundException) { Console.Error.WriteLine($"config not found: {configPath}"); return 2; }
     catch (DirectoryNotFoundException) { Console.Error.WriteLine($"config not found: {configPath}"); return 2; }
 
-    // ⚠ 目錄是英文的：這個 repo 的中文是「比對印出來的英文再翻」（Zh.NoteText），
-    //   不是每條規則存一份中文。默默給英文會讓人以為翻譯壞了,所以講一句。
-    if (lang != Lang.En)
-        Console.Error.WriteLine("note: the rule catalogue is English only for now (the rule ids and slugs are English everywhere)");
-
     // ⚠ ── 在 OEM 字碼頁的主控台上是亂碼（CI 的 runner 是 437）。這條路印完就 return，
     //   所以在這裡設 UTF-8 不會動到任何既有輸出的位元組；設不起來就吞掉，印得醜不改退出碼。
     try { Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false); }
     catch (Exception) { /* 印得醜，但照舊 exit 0 */ }
 
-    Rules.Print(Console.Out, rulesConfig);
+    Rules.Print(Console.Out, rulesConfig, lang);
     return 0;
 }
 

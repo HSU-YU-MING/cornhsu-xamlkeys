@@ -57,7 +57,8 @@ public class RulesTests : IDisposable
         Assert.Equal("", err);
     }
 
-    [Fact] // ⚠ 新增一種 finding 而忘了寫後果，這條會紅。那正是它存在的理由
+    [Fact] // ⚠ 新增一種 finding 而忘了寫後果，這條會紅。那正是它存在的理由 ——
+           // 而「忘了寫中文的後果」要分開擋：那一句會默默照英文印，只有讀中文的人看得到
     public void Every_finding_kind_is_in_the_catalogue_with_its_id_and_slug()
     {
         var text = Run("--rules").Out;
@@ -65,7 +66,12 @@ public class RulesTests : IDisposable
         {
             Assert.Contains(Core.Report.RuleId(k), text, StringComparison.Ordinal);
             Assert.Contains(Core.Finding.KindSlug(k), text, StringComparison.Ordinal);
-            Assert.NotEqual("", Core.Rules.Consequence(k));
+
+            var en = Core.Rules.Consequence(k, Core.Lang.En);
+            var zh = Core.Rules.Consequence(k, Core.Lang.ZhHant);
+            Assert.NotEqual("", en);
+            Assert.NotEqual("", zh);
+            Assert.NotEqual(en, zh);
         }
     }
 
@@ -152,13 +158,25 @@ public class RulesTests : IDisposable
         Assert.Contains("a path to scan", err, StringComparison.Ordinal);
     }
 
-    [Fact] // 默默給英文會讓人以為翻譯壞了（這個 repo 的中文是比對英文再翻，不是每條存一份）
-    public void Asking_for_chinese_says_the_catalogue_is_english_only()
+    [Fact] // ⚠ 這一條走**真的 CLI**，而 ChineseTests 那一條是直接呼叫 Rules.Print ——
+           // 少了這一條，CLI 忘了把語言傳下去的時候原始碼與單元測試都過，輸出卻一個字都不變
+    public void The_catalogue_really_comes_out_in_chinese()
     {
         var (exit, stdout, err) = Run("--rules", "--lang", "zh-Hant");
         Assert.Equal(0, exit);
-        Assert.Contains("English only", err, StringComparison.Ordinal);
+        Assert.Equal("", err);      // 0.5 那句「English only」的提醒已經沒有東西要提醒了
+
+        Assert.Contains("它會報什麼", stdout, StringComparison.Ordinal);
+        Assert.Contains("可信度那道門", stdout, StringComparison.Ordinal);
+        Assert.Contains("退出碼", stdout, StringComparison.Ordinal);
+        // 英文那一份的句子一句都不該剩
+        Assert.DoesNotContain("what it reports", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("the trust gate", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("Both .xaml and .axaml are scanned.", stdout, StringComparison.Ordinal);
+        // 識別字照舊是英文
         Assert.Contains("x:Key", stdout, StringComparison.Ordinal);
+        Assert.Contains("XK0001", stdout, StringComparison.Ordinal);
+        Assert.Contains("dangling-static", stdout, StringComparison.Ordinal);
     }
 
     [Fact] // ⚠ 這一節講的是這支工具唯一真正的特色：它是四件套裡唯一讀超過 WPF 的。釘住每個
