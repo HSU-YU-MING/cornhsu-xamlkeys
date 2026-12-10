@@ -232,7 +232,17 @@ public sealed class AnalysisResult
                 : "no XAML files were found under the scan root";
             return true;
         }
-        if (KeysDefined == 0) { reason = "no resource keys were found -- the scan root may be wrong"; return true; }
+        // ⚠ 這一條以前只說「the scan root may be wrong」—— 而這裡 XamlFiles > 0，它明明找到了檔案
+        //   也讀完了。真的指錯路徑的情況上面那一條（XamlFiles == 0）就接住了，走到這裡的專案是
+        //   「讀到了，裡面沒有資源鍵」。把兩種可能都說出來，使用者才知道下一步要往哪走：
+        //   這個專案本來就沒有字典，還是根目錄指到了只有畫面、沒有定義鍵的那一層。
+        if (KeysDefined == 0)
+        {
+            reason = $"no resource keys were defined in the {XamlFiles} XAML file(s) that were scanned -- " +
+                     "either this project defines none, or the scan root points at a folder that has views " +
+                     "but not the dictionaries that define their keys";
+            return true;
+        }
 
         reason = "";
         return false;

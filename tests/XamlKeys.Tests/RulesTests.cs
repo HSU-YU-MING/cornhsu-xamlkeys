@@ -161,6 +161,29 @@ public class RulesTests : IDisposable
         Assert.Contains("x:Key", stdout, StringComparison.Ordinal);
     }
 
+    [Fact] // ⚠ 這一節講的是這支工具唯一真正的特色：它是四件套裡唯一讀超過 WPF 的。釘住每個
+           // 框架的解析規則，因為那是**判定的一部分**（WinUI 是反序），不是介紹文字。
+           // MAUI 那一句也釘住 —— 它的命名空間認得、所以檔案讀得到，但解析順序沒有對框架查過，
+           // 現在當成 WPF 的。宣稱支援而沒實查過比不支援糟，所以那句話要在目錄裡，不能縮掉
+    public void The_catalogue_says_which_frameworks_it_reads_and_how_they_differ()
+    {
+        var text = Run("--rules").Out;
+
+        Assert.Contains("WPF", text, StringComparison.Ordinal);
+        Assert.Contains("WinUI/UWP", text, StringComparison.Ordinal);
+        Assert.Contains("Avalonia", text, StringComparison.Ordinal);
+        Assert.Contains("Xamarin.Forms", text, StringComparison.Ordinal);
+        // 兩種副檔名都掃（.axaml 是 Avalonia 的慣用副檔名）
+        Assert.Contains(".axaml", text, StringComparison.Ordinal);
+        // 差在哪：這幾個字是判定本身，不是說明
+        Assert.Contains("INVERSE", text, StringComparison.Ordinal);
+        Assert.Contains("LAST dictionary merged", text, StringComparison.Ordinal);
+        Assert.Contains("device styles", text, StringComparison.Ordinal);
+        // MAUI：讀得到，但沒查過
+        Assert.Contains(".NET MAUI", text, StringComparison.Ordinal);
+        Assert.Contains("has not been checked", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_config_that_cannot_be_read_is_still_an_error()
     {

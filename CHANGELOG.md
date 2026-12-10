@@ -10,6 +10,19 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 ## [Unreleased]
 
 ### Added
+- **`--rules` now says which frameworks it reads, and how they differ.** This is the one tool in the
+  set that reads more than WPF — `WPF, WinUI/UWP, Avalonia, Xamarin.Forms` — and the reason it can is
+  that a resource key is resolved by rules that are readable in the XAML itself. The section names the
+  differences, because they are **part of the verdict** rather than a support table: WPF and Avalonia
+  resolve a merged key to the *last* dictionary merged, WinUI/UWP resolves in the *inverse* of
+  declaration order, and Xamarin.Forms' device styles are keys the framework itself defines, so a
+  reference to one is not dangling. It follows the dialect of the dictionary it is reading, not of the
+  run — one tree can mix them.
+
+  **.NET MAUI's namespace is recognised, so its files are read rather than skipped, but its resolution
+  order has not been checked against the framework** — it is currently treated as WPF's. Claiming a
+  framework without checking it is worse than not supporting it, so the catalogue says this out loud
+  instead of listing MAUI as supported. A test pins the sentence.
 - **`--rules`: print what this tool reports, without analysing anything.** The last of the four
   tools' CLI differences. Needs no path — someone typing it does not yet know what to scan — and it
   rejects every analysis input rather than ignoring it.
@@ -37,8 +50,6 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   it would demand a translation that does not exist yet. `--lang zh-Hant` prints a note saying so
   instead of quietly handing you English. XamlA11y's `rules` is bilingual; these two are not level
   yet.
-
-### Added
 - **`--only <file|folder>`: report only part of the project** (repeatable). The last path-filtering
   difference between the four tools in the set — `--exclude` was already here.
 
@@ -62,8 +73,6 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   no findings. `--screen` rejects it (no XAML paths to filter there).
 
   10 unit tests on `AnalysisResult.KeepOnly` and 4 CLI contract tests.
-
-### Added
 
 - **`--lang en|zh-Hant`: Traditional Chinese for the console, the Markdown summary and the HTML report.**
   Same flag, same two ids and the same three outputs as XamlA11y -- the four tools are meant to stand in
@@ -170,6 +179,18 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 - `samples/shared-screens/` now vendors XamlAudit's own regression samples byte for byte, and the
   new tests take their expected verdicts from the vendored `expectations.json` rather than from a
   second hand-written copy. `scripts/verify-shared-format.sh` checks all eight files against upstream.
+
+### Changed
+- **The untrustworthy reason for a project with no resource keys no longer blames the scan root.** It
+  used to read `no resource keys were found -- the scan root may be wrong`, which is misleading in the
+  one case it fires: the tool found XAML files and read them. A genuinely wrong path is caught by the
+  reason above it (`no XAML files were found`). It now says how many files it scanned and gives both
+  real possibilities — this project defines no keys, or the scan root points at a folder that has views
+  but not the dictionaries that define their keys. Those lead to different next steps.
+
+  The old sentence had no Chinese translation, because the translation-coverage tests walk the
+  sentences the fixtures actually print and nothing produced this one. Both languages are now verified
+  by a real run.
 
 ### Unchanged
 

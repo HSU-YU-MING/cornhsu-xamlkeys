@@ -89,6 +89,24 @@ public static class Rules
         o.WriteLine("  each one is a reason a key counts as used without this tool having seen a real lookup.");
         o.WriteLine();
 
+        o.WriteLine("── frameworks ──");
+        o.WriteLine("  reads   WPF, WinUI/UWP, Avalonia, Xamarin.Forms");
+        o.WriteLine("  Both .xaml and .axaml are scanned.");
+        o.WriteLine();
+        o.WriteLine("  This is the one tool in the set that reads more than WPF, and the reason is that a");
+        o.WriteLine("  resource key is resolved by rules this tool can read out of the XAML itself. Where");
+        o.WriteLine("  those rules differ, it follows the dialect of the dictionary it is looking at, not of");
+        o.WriteLine("  the run — one tree can mix them:");
+        o.WriteLine("    WPF, Avalonia      a merged key resolves to the LAST dictionary merged");
+        o.WriteLine("    WinUI/UWP          resolves in the INVERSE of declaration order");
+        o.WriteLine("    Xamarin.Forms      its device styles are keys the framework defines, so a");
+        o.WriteLine("                       reference to one is not dangling");
+        o.WriteLine();
+        o.WriteLine("  .NET MAUI's own namespace is recognised, so its files are read rather than skipped,");
+        o.WriteLine("  but its resolution order has not been checked against the framework — it is treated as");
+        o.WriteLine("  WPF's. Claiming a framework without checking it is worse than not supporting it, so");
+        o.WriteLine("  this is said here rather than in a support table.");
+        o.WriteLine();
         o.WriteLine("── exit codes ──");
         o.WriteLine("  0 pass   1 findings at or above --fail-on   2 usage, config or input error");
         o.WriteLine("  3 result not trustworthy (coverage below --min-coverage)");
