@@ -10,6 +10,31 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 ## [Unreleased]
 
 ### Added
+- **`--only <file|folder>`: report only part of the project** (repeatable). The last path-filtering
+  difference between the four tools in the set — `--exclude` was already here.
+
+  The two are different mechanisms on purpose. `--exclude` keeps paths out of the **scan**; `--only`
+  still analyses the whole project and narrows the **report**, because dictionaries, the places keys
+  are defined and the places they are referenced are spread across it — analysing one file alone would
+  report every key in it as dangling. So in an `--only` run the findings come from what you named while
+  the counts and the merged-dictionary coverage stay project-wide (that coverage is the exit-3 gate;
+  narrowing its denominator to one folder would leave it guarding nothing). The run prints the active
+  `--only` and that caveat to stderr, so the two kinds of number do not look like a contradiction.
+
+  `--only` is deliberately **not** a config key: "only look here this time" is a momentary intent, and
+  in a config file it becomes a permanent shrinking of the report that nothing shows.
+
+  Two interactions are blocked or suppressed, both because they would destroy real information:
+  `--only` with `--write-baseline` is **rejected** (a baseline written from a partial run forgets the
+  debt everywhere else, and it is a version-controlled file), and `--only` with `--baseline --stale`
+  does **not** list stale entries — with findings narrowed to one folder, every entry elsewhere looks
+  gone and the message would tell you to tighten the ratchet, which would delete real debt. It says why
+  it is staying quiet instead. An `--only` that matches no file is **exit 2**, never a green run with
+  no findings. `--screen` rejects it (no XAML paths to filter there).
+
+  10 unit tests on `AnalysisResult.KeepOnly` and 4 CLI contract tests.
+
+### Added
 
 - **`--lang en|zh-Hant`: Traditional Chinese for the console, the Markdown summary and the HTML report.**
   Same flag, same two ids and the same three outputs as XamlA11y -- the four tools are meant to stand in

@@ -649,4 +649,55 @@ public class CliContractTests : IDisposable
         Assert.Equal(exit, exitEn);
         Assert.Contains("is defined but never referenced", en, StringComparison.Ordinal);
     }
+    [Fact] // --only 對不到任何檔是輸入錯誤：0 條 finding、exit 0 會是一個綠燈的假通過
+    public void An_only_that_matches_nothing_is_an_input_error()
+    {
+        var (exit, _, err) = Run(TestPaths.Demo, "--only", "Views/Nope.xaml");
+        Assert.Equal(2, exit);
+        Assert.Contains("--only matched no file", err);
+        Assert.Contains("Views/Nope.xaml", err);
+    }
+
+    [Fact] // --only 之下報告只涵蓋一部分，而計數與解析率照舊是全專案的 ——
+           // 兩邊擺在一起看起來自相矛盾，所以一定要講出來
+    public void An_only_run_says_that_the_counts_are_still_project_wide()
+    {
+        var (_, _, err) = Run(TestPaths.Demo, "--only", "Views");
+        Assert.Contains("only: Views", err);
+        Assert.Contains("the whole project is still analysed", err);
+    }
+
+    [Fact] // baseline 是進版控的檔案：只含一個資料夾的 baseline 會讓其他地方的已知債
+           // 從此沒人記得,而下一次完整掃描把它們全部報成新的
+    public void Only_cannot_be_combined_with_write_baseline()
+    {
+        var dir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), $"xamlkeys-only-bl-{Guid.NewGuid():N}"));
+        dir.Create();
+        _dirs.Add(dir);
+
+        var (exit, _, err) = Run(TestPaths.Demo, "--only", "Views", "--write-baseline", Path.Combine(dir.FullName, "b.json"));
+        Assert.Equal(2, exit);
+        Assert.Contains("--only cannot be combined with --write-baseline", err);
+        Assert.False(File.Exists(Path.Combine(dir.FullName, "b.json")));   // 而且真的沒寫出來
+    }
+
+    [Fact] // ⚠ 這是這個旗標最危險的互動：finding 只剩那個資料夾的,於是 baseline 裡
+           // 其他地方的每一條都看起來「不再出現」,而訊息會叫人跑 --write-baseline 收緊 ——
+           // 照做就把真實的債刪掉了。所以 --only 之下不算 stale,並且說明為什麼
+    public void An_only_run_does_not_call_the_rest_of_the_baseline_stale()
+    {
+        var dir = new DirectoryInfo(Path.Combine(Path.GetTempPath(), $"xamlkeys-only-stale-{Guid.NewGuid():N}"));
+        dir.Create();
+        _dirs.Add(dir);
+        var bl = Path.Combine(dir.FullName, "b.json");
+
+        // 先凍一份完整的 baseline，再用 --only 跑一次
+        // ⚠ 不要斷言退出碼：示範專案的合併字典解析率低於下限，--write-baseline 照樣 exit 3
+        Run(TestPaths.Demo, "--write-baseline", bl);
+        Assert.True(File.Exists(bl));
+
+        var (_, outText, err) = Run(TestPaths.Demo, "--baseline", bl, "--only", "Views", "--stale");
+        Assert.Contains("are not checked for staleness", outText + err);
+        Assert.DoesNotContain("no longer occur -- regenerate with --write-baseline", outText);
+    }
 }

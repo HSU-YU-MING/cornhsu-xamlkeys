@@ -6,6 +6,48 @@ public sealed class AnalysisResult
     public required Config Config { get; init; }
     public List<Finding> Findings { get; } = [];
 
+    /// <summary>
+    /// 把報告縮到 --only 指名的那些檔案或資料夾（專案內相對正斜線路徑；root 底下的絕對路徑也收）。
+    /// 分析本身**不能**只掃那幾個檔 —— 字典的合併邊、鍵的定義處與引用處散在整個專案，
+    /// 只掃一個檔會把所有鍵都判成 dangling。所以是「全部分析完、只報一部分」。
+    ///
+    /// ⚠ 只縮「有檔案歸屬」的那幾項（finding、解析失敗、無法解析的位置、無效的 ignore、動態鍵位置）。
+    ///   計數器（KeysDefined、References、MergeEdges／MergeEdgesResolved、放寬那三條的計數）**不縮**：
+    ///   它們是整個專案的事實，而解析率是 exit 3 那道門 —— 把分母縮到一個資料夾會讓那道門失去意義。
+    ///   ⚠ 所以摘要的檔數與鍵數會大於報告涵蓋的範圍，CLI 必須把 --only 印出來說明。
+    /// </summary>
+    /// <param name="unmatched">對不到任何檔案的那幾個值（原樣）。非空時呼叫端要當成輸入錯誤 ——
+    /// 路徑打錯會得到 0 條 finding、exit 0，一個綠燈的假通過。</param>
+    public void KeepOnly(IReadOnlyList<string> only, out List<string> unmatched)
+    {
+        var wanted = only
+            .Select(o => (Given: o, Rel: Rel(Path.IsPathRooted(o) ? Path.GetRelativePath(Root, Path.GetFullPath(o)) : o)))
+            .ToList();
+        var hit = new bool[wanted.Count];
+
+        bool Here(string file)
+        {
+            var rel = Rel(file);
+            var any = false;
+            for (var k = 0; k < wanted.Count; k++)
+                // 檔案本身，或那個資料夾底下。整段比對（Dialogs 不吃 DialogsOld），不分大小寫（Windows）
+                if (string.Equals(rel, wanted[k].Rel, StringComparison.OrdinalIgnoreCase) ||
+                    rel.StartsWith(wanted[k].Rel + "/", StringComparison.OrdinalIgnoreCase)) { hit[k] = true; any = true; }
+            return any;
+        }
+
+        Findings.RemoveAll(f => !Here(f.Location.File));
+        ParseErrors.RemoveAll(e => !Here(e.File));
+        UnresolvedSites.RemoveAll(l => !Here(l.File));
+        InvalidIgnores.RemoveAll(l => !Here(l.File));
+        DynamicKeySites.RemoveAll(d => !Here(d.Location.File));
+
+        unmatched = [.. wanted.Where((_, k) => !hit[k]).Select(w => w.Given)];
+
+        // SourceLocation.File 本來就是正斜線相對路徑；使用者在 Windows 上給的 --only 可能用反斜線
+        static string Rel(string path) => path.Replace(Path.DirectorySeparatorChar, '/').TrimEnd('/');
+    }
+
     public int XamlFiles { get; set; }
     public int CSharpFiles { get; set; }
     public int Dictionaries { get; set; }

@@ -162,6 +162,19 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
 - **重新定義框架內建鍵不是沒人用**（WinUI 輕量樣式覆寫）。框架的樣板在執行期讀它，
   引用不在原始碼樹裡。計數在 `frameworkKeyOverrides`。
 
+- **`--only` 之下不要算 stale，也不要讓它寫 baseline。** finding 被縮到一個資料夾之後，
+  baseline 裡**其他地方**的每一條都會看起來「不再出現」，而那段訊息會叫人跑
+  `--write-baseline` 收緊 —— 照做就把真實的債刪掉了。所以 `--only` 搭 `--write-baseline`
+  直接 exit 2，搭 `--baseline --stale` 則不算、並且印一句為什麼不算。
+  `CliContractTests` 的兩條釘著；把它們改成「跟著縮」會紅。
+- **`--only` 不能改成「只掃那幾個檔」。** 字典的合併邊、鍵的定義處與引用處散在整個專案，
+  只掃一個檔會把它裡面的每個鍵都判成 dangling —— 靜默誤報，比沒有這個旗標糟。
+  所以是全部分析完、只縮**有檔案歸屬**的那幾項（`AnalysisResult.KeepOnly`）。
+  計數器與解析率**不**跟著縮：解析率是 exit 3 那道門，分母縮到一個資料夾那道門就沒意義了。
+  因此摘要的數字會大於報告涵蓋的範圍，CLI 一定要把 `--only` 印到 stderr 說明。
+- **加 CLI 旗標會動到 `FrozenContractTests.Flags`。** 那是窮舉的陣列，不是文件 ——
+  不補上去測試就紅。這是刻意的：加旗標要有意識，而且 `--help` 與兩個 README 也會被檢查。
+
 ## 畫面查找紀錄的入口
 
 `--screen <檔> --expect-fingerprint <檔> --expectations <檔>`，讀共用格式的 `controls[].resourceLookups`。

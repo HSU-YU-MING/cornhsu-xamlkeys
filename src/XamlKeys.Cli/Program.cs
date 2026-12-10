@@ -28,6 +28,7 @@ var showInfo = false;
 var listStale = false;
 var includeTests = false;
 var excludes = new List<string>();
+var onlys = new List<string>();
 var screens = new List<string>();
 string? fingerprintPath = null;
 string? expectationsPath = null;
@@ -94,6 +95,13 @@ for (var i = 0; i < args.Length; i++)
         case "--exclude":
             if (Value(args, ref i, "--exclude") is not { } ex) return 2;
             excludes.Add(ex); break;
+
+        // --only（四件套對齊）：全專案照舊分析，只報這些檔。可重複。
+        // 刻意不做成 config 欄位：「這次只看哪裡」是當下的意圖，寫進設定檔會變成
+        // 一個長期生效、而且在報告裡看不出來的縮水
+        case "--only":
+            if (Value(args, ref i, "--only") is not { } on) return 2;
+            onlys.Add(on); break;
 
         case "--fail-on":
             if (i + 1 >= args.Length || args[i + 1] is not ("warn" or "fail"))
@@ -265,6 +273,7 @@ if (screens.Count > 0 || fingerprintPath is not null || expectationsPath is not 
                  ("--html", htmlPath is not null), ("--md", mdPath is not null),
                  ("--baseline", baselinePath is not null), ("--write-baseline", writeBaselinePath is not null),
                  ("--stale", listStale), ("--msbuild", msbuild),
+                 ("--only", onlys.Count > 0),   // 畫面紀錄沒有 XAML 路徑可篩
              })
     {
         if (!given) continue;
@@ -275,8 +284,38 @@ if (screens.Count > 0 || fingerprintPath is not null || expectationsPath is not 
     return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, expectationsPath, config, showInfo);
 }
 
+// --only 搭 --write-baseline 會寫出一份**只含那個資料夾**的 baseline，而 baseline 是進版控的檔案：
+// 其他地方的已知債從此沒人記得，下一次完整掃描會把它們全部報成新的。
+// 兩個方向都糟，所以直接拒收（XamlA11y 同一條規則）。
+if (onlys.Count > 0 && writeBaselinePath is not null)
+{
+    Console.Error.WriteLine("--only cannot be combined with --write-baseline: the baseline would record only " +
+                            "that part of the project, and the debt everywhere else would be forgotten");
+    return 2;
+}
+
 var result = Analyzer.Run(root, config);
 var version = ToolVersion();
+
+// --only：分析完才篩。只掃那幾個檔不行 —— 字典的合併邊、鍵的定義處與引用處散在整個專案，
+// 只掃一個檔會把所有鍵都判成 dangling（靜默誤報，比沒有這個旗標糟）。
+if (onlys.Count > 0)
+{
+    result.KeepOnly(onlys, out var unmatchedOnly);
+    if (unmatchedOnly.Count > 0)
+    {
+        // 對不到任何檔是**輸入錯誤**：路徑打錯會得到 0 條 finding、exit 0 —— 一個綠燈的假通過
+        Console.Error.WriteLine($"--only matched no file under {root}: " +
+                                string.Join(", ", unmatchedOnly.Select(o => $"'{Report.OneLine(o)}'")));
+        return 2;
+    }
+
+    // ⚠ 必要的一行：摘要的檔數、鍵數與解析率照舊是全專案的（解析率是 exit 3 那道門，
+    //   分母縮到一個資料夾那道門就沒意義了），而 finding 只來自 --only 的那幾個檔。
+    //   兩邊擺在一起會看起來自相矛盾，不說的話使用者會以為全部都報過了。
+    Console.Error.WriteLine($"only: {string.Join(", ", onlys.Select(Report.OneLine))} " +
+                            "(the whole project is still analysed; the counts and coverage below are project-wide)");
+}
 
 // ⚠ --write-baseline 要記的是「現在全部的 finding」，不是「扣掉舊 baseline 之後剩下的」。
 //   `--baseline b.json --write-baseline b.json`（更新基準線最自然的打法）
@@ -336,7 +375,15 @@ if (mdPath is not null && !TryWrite(mdPath, ReportMarkdown.ToMarkdown(result, ve
 
 // 棘輪只有在會「收緊」的時候才有意義。債還掉了卻沒人去縮 baseline,
 // 那份清單就會一直把將來的新債一起蓋住 —— 所以即使沒下 --stale 也要提一句。
-if (baseline is not null)
+// ⚠ --only 之下不算 stale：finding 只剩那個資料夾的，於是 baseline 裡**其他地方**的每一條
+//   都會看起來「不再出現」，而訊息會叫人跑 --write-baseline 收緊 —— 照做就把真實的債刪掉了。
+//   這是這個旗標最危險的互動，所以寧可不講，而且講一句為什麼不講。
+if (baseline is not null && onlys.Count > 0)
+{
+    Console.WriteLine("baseline entries outside --only are not checked for staleness this run " +
+                      "(they would all look stale); run without --only before tightening the ratchet");
+}
+else if (baseline is not null)
 {
     var stale = baseline.Stale(allFindings).ToList();
 
@@ -457,6 +504,11 @@ static void PrintUsage(TextWriter o)
           --expectations <path>    the version-controlled scenario list: which scenario this is and
                                    which controls every recording must contain
           --exclude <fragment>     skip paths containing this fragment (repeatable)
+          --only <file|folder>     report only these (repeatable). The whole project is still
+                                   analysed - dictionaries, definitions and references are spread
+                                   across it - so the counts and the coverage stay project-wide.
+                                   A value matching no file is exit 2, not an empty run.
+                                   Cannot be combined with --write-baseline
           --include-tests          also scan test projects and fixture folders
           --show-info              also print info-level findings
           --version                print the tool version
