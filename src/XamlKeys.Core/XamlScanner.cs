@@ -368,31 +368,31 @@ public sealed partial class XamlScanner
                     break;
 
                 case "ResourceDictionary.ThemeDictionaries":
-                {
-                    var group = child.Elements().Where(t => !IsIgnorable(t, ignorable)).ToList();
-                    var groupId = _nextThemeGroupId++;
-
-                    foreach (var t in group)
                     {
-                        var themeKey = XamlAttr(t, "Key")?.Value;
-                        var themeDict = NewDictionary(dict.File, $"ThemeDictionaries[{themeKey}]",
-                                                      LineOf(t), standalone: false, appScope: false);
-                        themeDict.Side = SideOf(themeKey);
-                        themeDict.ThemeGroupId = groupId;
+                        var group = child.Elements().Where(t => !IsIgnorable(t, ignorable)).ToList();
+                        var groupId = _nextThemeGroupId++;
 
-                        if (t.Attribute("Source")?.Value is { Length: > 0 } ts)
-                            AddMerged(themeDict, ts, dict.File, LineOf(t));
-
-                        ReadDictionaryElement(t, themeDict, Prepend(themeDict.Id, chain), ignorable, suppressed);
-                        dict.Merged.Add(new MergedReference
+                        foreach (var t in group)
                         {
-                            RawSource = $"ThemeDictionaries[{themeKey}]",
-                            Location = new SourceLocation(Rel(dict.File), LineOf(t)),
-                            ResolvedDictionaryId = themeDict.Id,
-                        });
+                            var themeKey = XamlAttr(t, "Key")?.Value;
+                            var themeDict = NewDictionary(dict.File, $"ThemeDictionaries[{themeKey}]",
+                                                          LineOf(t), standalone: false, appScope: false);
+                            themeDict.Side = SideOf(themeKey);
+                            themeDict.ThemeGroupId = groupId;
+
+                            if (t.Attribute("Source")?.Value is { Length: > 0 } ts)
+                                AddMerged(themeDict, ts, dict.File, LineOf(t));
+
+                            ReadDictionaryElement(t, themeDict, Prepend(themeDict.Id, chain), ignorable, suppressed);
+                            dict.Merged.Add(new MergedReference
+                            {
+                                RawSource = $"ThemeDictionaries[{themeKey}]",
+                                Location = new SourceLocation(Rel(dict.File), LineOf(t)),
+                                ResolvedDictionaryId = themeDict.Id,
+                            });
+                        }
+                        break;
                     }
-                    break;
-                }
 
                 default:
                     // 規則 86：Avalonia 的 <ResourceInclude x:Key="en_US" Source="…"/> 跟 <ResourceDictionary x:Key> 一樣是執行期挑一本

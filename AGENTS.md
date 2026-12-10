@@ -275,7 +275,23 @@ dotnet test XamlKeys.slnx                    # 單元 + CLI 契約 + 語料教�
 ./scripts/verify-baselines.ps1               # 自家三個專案的結果沒有無聲變動
 bash scripts/verify-readme-facts.sh          # README 的 Action 範例釘的版本 = CHANGELOG 最新版（--update 重貼）
 bash scripts/verify-shared-format.sh         # 共用格式的綱要與樣本跟上游逐位元組相同
+dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接紅
 ```
+
+## `dotnet format` 是 CI 的一關（2026-12-10 起）
+
+**送 PR 前跑一次 `dotnet format XamlKeys.slnx`**，不然會為了縮排來回一趟。XamlContrast 從一開始
+就有這個 job，另外三支沒有，於是風格一路漂 —— 這一關是把四支拉到同一個位子。
+
+⚠ 它守的是**既有一致的排版**：縮排、空白，以及**初始化一行一個元素**。主觀的風格規則
+（`var`、大括號、this 限定）在 `.editorconfig` 裡留 suggestion，刻意不強制改寫。
+
+⚠ **一行塞多個元素的查表會被攤開成一行一個。** 補這一關的時候真的攤了幾張
+（最明顯的是對照表那一類），讀起來比原本鬆 —— 那是這一關的代價，不是誰寫錯了。
+XamlContrast 早就是這個樣子（實查：它一個一行多元素的初始化都沒有），所以攤開才叫對齊。
+⚠ 想把那種表留成一行的話，`.editorconfig` 裡**沒有**關得掉它的那一格（實測加了沒用）。
+要留就得整個不要這一關，而那就是回到風格繼續漂。
+
 
 `verify-baselines.ps1` **只守自家專案**。動到解析或判定規則時，
 `RELEASING.md` 的「外部專案比對」那一節值得再跑一次。

@@ -364,7 +364,7 @@ public class RecordedLookupHostileInputTests : IDisposable
 
         string[] tail = ["--expect-fingerprint", fingerprint, "--expectations", list];
         string[] args = flag is "--msbuild"
-            ? [_dir.FullName, "--screen", screen, ..tail, flag]
+            ? [_dir.FullName, "--screen", screen, .. tail, flag]
             : [_dir.FullName, "--screen", screen, ..tail, flag,
                Path.Combine(_dir.FullName, "out.txt")];
 
