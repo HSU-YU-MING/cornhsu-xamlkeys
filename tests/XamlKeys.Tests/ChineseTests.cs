@@ -45,6 +45,46 @@ public class ChineseTests
         return o.ToString().Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).ToList();
     }
 
+    /// <summary>
+    /// 規則目錄（`--rules`）逐行都要翻到。
+    ///
+    /// 做法是**比對兩種語言的輸出**，而不是挑幾句來看：兩邊一模一樣的那些行，
+    /// 必須全部是代號那一列（`XK0001  dangling-static  fail`）—— 那一列刻意不翻，
+    /// 因為代號、slug 與判定是識別字，而且中文是雙寬字、翻了欄就歪了。
+    ///
+    /// ⚠ 這個形狀是刻意選的：加一段英文而忘了中文，那一段在兩邊會**一模一樣**，於是這條紅。
+    /// 寫成「挑幾句英文確認不見了」的話，新加的那一段永遠不在那張清單上。
+    /// ⚠ 也不要改成「行數要一樣」：兩種語言各自折行，行數本來就可以不同。
+    /// </summary>
+    [Fact]
+    public void The_rule_catalogue_is_translated_line_by_line()
+    {
+        var ids = Enum.GetValues<FindingKind>().Select(Report.RuleId).ToArray();
+
+        static List<string> Catalogue(Lang lang)
+        {
+            var o = new StringWriter();
+            Rules.Print(o, new Config(), lang);
+            return o.ToString().Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Trim().Length > 0).ToList();
+        }
+
+        var english = Catalogue(Lang.En);
+        var chinese = Catalogue(Lang.ZhHant);
+        Assert.True(english.Count > 40, $"目錄只有 {english.Count} 行 -- 接線是不是變了？");
+
+        var shared = english.Intersect(chinese, StringComparer.Ordinal).ToList();
+        Assert.Equal(ids.Length, shared.Count);
+        foreach (var line in shared)
+            Assert.True(ids.Any(id => line.Contains(id, StringComparison.Ordinal)),
+                $"這一行兩種語言一模一樣，而它不是代號那一列 —— 中文漏了：{line}");
+
+        // 識別字在中文那一份照舊是它們本來的樣子
+        foreach (var id in ids) Assert.Contains(id, string.Join("\n", chinese), StringComparison.Ordinal);
+        Assert.Contains("dangling-static", string.Join("\n", chinese), StringComparison.Ordinal);
+        Assert.Contains("--min-coverage", string.Join("\n", chinese), StringComparison.Ordinal);
+        Assert.Contains("WinUI/UWP", string.Join("\n", chinese), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Every_note_the_console_can_print_has_chinese()
     {

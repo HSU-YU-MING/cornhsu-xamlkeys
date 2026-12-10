@@ -382,8 +382,8 @@ Printing only the effective one would suggest `unused` always gates; printing on
 make the catalogue disagree with the gate this run actually applies.
 
 Every analysis input is rejected rather than ignored: `xamlkeys --rules --json r.json` is exit 2.
-The catalogue is **English only** for now — asking for `--lang zh-Hant` prints a note saying so
-rather than quietly handing you English.
+`--rules --lang zh-Hant` prints the catalogue in Traditional Chinese. The ids, slugs, severities and
+framework names stay English: they are identifiers, and the columns are aligned around them.
 
 ### Narrowing the report
 
