@@ -341,13 +341,31 @@ first time the property is used」（2026-11-14 那一輪就實測過了），�
 ⚠ **`staticallyDangling` 刻意沒有預設值。** 給空集合等於關掉對帳，而那要是一個看得見的決定，
 不是漏傳一個參數的副作用。測試裡用具名的 `NoDangling` 常數，不要在呼叫點寫裸的 `[]`。
 
-### 順帶查到、**還沒修**的：這個入口整個沒有中文
+### 這個入口的中文（`Recorded.cs` + `Zh.ScreenText`）
 
-`Recorded.cs` 一個 `L.` 都沒有，`Zh.cs` 裡也沒有任何一句它的輸出。所以 `--lang zh-Hant`
-配 `--screen` **被靜靜忽略**（2026-12-15 實跑確認：整份輸出照樣英文，exit 0）。
-認不得的語言 id 是 exit 2，但認得的語言在這個入口不生效卻什麼都不說 —— 同一類毛病。
-⚠ `ChineseTests` 抓不到它：那套測試走的是**靜態入口**的 fixture 真的印出來的句子。
-修它要翻約 20 句並把這個入口納入翻譯覆蓋率測試，記在四件套工作清單裡。
+0.5.0 加這個入口的時候**整個忘了接翻譯**：`Recorded.cs` 一個 `L.` 都沒有、`Zh.cs` 裡也沒有它的
+任何一句，所以 `--lang zh-Hant` 配 `--screen` **被靜靜忽略**（整份英文、exit 0）。認不得的語言 id
+是 exit 2，而認得的語言在某個入口不生效卻什麼都不說 —— 同一類毛病再往前一步。
+
+- **翻的是稽核的結論**：報告本體，加上三句 exit 3 的「結果不能信」（14 行，表在 `Zh.ScreenText`）。
+- ⚠ **exit 2 那幾句刻意留英文**：讀不了輸入檔、情境配錯對、清單點名這個版本沒有的規則。
+  那是用法／輸入錯誤，跟 JSON／SARIF／MSBuild 同一條規矩（見 `Lang`）。
+- ⚠ **判定代號、欄名與位置那幾行不翻**，所以表裡也沒有它們：`?? lookup-disagrees K [主題] id`、
+  `- 檔:行 (kind)`、`reported-unknown  7`、`info …` 整行都是識別字與位置，一個字的散文都沒有。
+- ⚠ **靜態入口那幾個「不可信的理由」不要在這裡再翻一次**：最後那一句照 `Program.cs` 的寫法
+  （前綴走 `lang.T`、理由本身走 `lang.Message`），兩個入口共用同一張訊息表。
+- **兩條測試，而且分工是量出來的、不是推的**：
+  - `ChineseTests.Every_line_the_screen_entry_prints_has_chinese` **掃原始碼**，因為這些句子大半
+    只在某個分支才印（多個候選位置、鍵名執行期組出來、兩邊打架、三種 exit 3）—— 版控裡那份示範
+    資料只印得出 14 行裡的 9 行。B 段另外釘住「刻意不翻的就那 5 行」，所以新增一行 `o.WriteLine`
+    一定要二選一：走 `Say`，或者明寫進那張清單。
+  - `CliContractTests.The_screen_entry_prints_chinese_line_by_line` **真的跑一次 CLI**，兩種語言
+    逐行比（形狀同規則目錄那條：兩邊長得一樣的行必須全部是識別字那幾種）。
+    ⚠ **0.5.0 真的壞掉的是接線**，而掃原始碼與問翻譯表那兩道都在行程**裡面**跑 —— 實際變異過：
+    把呼叫點的 `lang` 換回 `Lang.En`，掃原始碼那條照樣綠，只有這一條紅。
+- ⚠ **抽取器是從 XamlContrast 的 `ChineseTests` 抄來的**（三元運算子的兩支、`+` 串起來的多段字面值、
+  插值洞裡自己的引號 —— 那幾個邊界是在那邊踩出來的）。兩個 repo 之間沒有共用的測試組件，
+  所以是抄一份，不是漏抽。
 
 ## 凍結面（1.0 之後不能破）
 
@@ -379,9 +397,18 @@ dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接�
 ⚠ **一行塞多個元素的查表會被攤開成一行一個。** 補這一關的時候真的攤了幾張
 （最明顯的是對照表那一類），讀起來比原本鬆 —— 那是這一關的代價，不是誰寫錯了。
 XamlContrast 早就是這個樣子（實查：它一個一行多元素的初始化都沒有），所以攤開才叫對齊。
-⚠ **本機的 SDK 比 CI 新的時候，這一關會在本機假紅。** 2026-12-15 實測：本機 `dotnet format`（SDK 11.0.100）
-對 `RulesTests.cs` 抱怨 **15 處**，而那十五處全在 `main` 上、CI（`ci.yml` 釘 `dotnet-version: 10.0.x`）是綠的 ——
-全部是同一種形狀：`[Fact] // 註解` 後面接對齊的續行。**不要為了讓本機變綠去改那些註解**，那會在 CI 的 SDK 上
+⚠ **本機（Windows）的抱怨數：2026-12-15 在 HEAD 上實測 45 處** —— `RulesTests.cs` 21、
+`RecordedLookupTests.cs` 11、`CliContractTests.cs` 10、`Program.cs` 3。**全部都是本機的假紅燈。**
+判斷方法照舊（`git stash` 之後在 HEAD 上量一次，多出來的才是自己弄的）。
+⚠ 其中一大類的原因查出來了，跟 SDK 版本無關：**本機的 `dotnet format` 在續行上要 `\r\n`**
+（抱怨長這樣：`將 17 字元取代為 '\r\n\s\s…'`），而 `.gitattributes` 把整個 repo 釘成 `eol=lf`、
+`.editorconfig` 又刻意不設 `end_of_line` —— 所以 format 去猜，在 Windows 上猜 CRLF。
+CI 的 format job 跑在 Linux 上，猜 LF，所以是綠的。
+⚠ **不要為了讓本機變綠去把那些行改成 CRLF**，那會在 CI 上變成反方向的漂移；
+也不要在 `.editorconfig` 補 `end_of_line = lf`（那會逼出一次全 repo 的行尾重寫，第 4 行講的就是這件事）。
+⚠ **本機的 SDK 比 CI 新的時候，這一關會在本機假紅。** 本機 `dotnet format` 是 SDK 11.0.100、CI（`ci.yml`）釘 `dotnet-version: 10.0.x`。
+上面那 21 處 `RulesTests.cs` 裡有一批是這個形狀：`[Fact] // 註解` 後面接對齊的續行 ——
+它們全在 `main` 上，而 CI 是綠的。**不要為了讓本機變綠去改那些註解**，那會在 CI 的 SDK 上
 變成反方向的漂移。判斷方法：拿 `git checkout HEAD -- <檔>` 先數一次 HEAD 的抱怨數，多出來的才是自己弄的。
 （本機只裝得到新的 SDK、repo 也沒有 `global.json`，所以 SDK 10 的答案只能靠 CI。）
 ⚠ 想把那種表留成一行的話，`.editorconfig` 裡**沒有**關得掉它的那一格（實測加了沒用）。

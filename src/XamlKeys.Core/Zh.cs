@@ -438,9 +438,70 @@ public static class Zh
          "有 @ 個 XAML 檔在測試路徑底下，跳過了"),
     ];
 
+    /// <summary>
+    /// 畫面查找紀錄的入口（`--screen`，`Recorded.cs`）。0.5.0 加那個入口時**整個忘了接翻譯**，
+    /// 所以 `--lang zh-Hant` 配 `--screen` 被靜靜忽略（2026-12-15 實跑確認：整份輸出照樣英文、exit 0）。
+    /// 認不得的語言 id 是 exit 2，而認得的語言在某個入口不生效卻什麼都不說 —— 同一類毛病。
+    ///
+    /// ⚠ **exit 2 那幾句刻意留英文**（讀不了檔、情境配錯對、清單點名這個版本沒有的規則）：
+    /// 那是用法／輸入錯誤，跟 JSON／SARIF／MSBuild 同一條規矩（見 <see cref="Lang"/>）。
+    /// 這裡收的是**稽核的結論**：報告本體，加上三句 exit 3 的「結果不能信」。
+    ///
+    /// ⚠ **判定代號、欄名與位置那幾行不翻**，所以表裡也沒有它們：
+    /// `?? lookup-disagrees K [theme] id`、`- 檔:行 (kind)`、`reported-unknown  7`、`info …`
+    /// 整行都是識別字與位置，一個字的散文都沒有。
+    /// `The_screen_entry_prints_chinese_line_by_line` 用「兩種語言長得一樣的行必須全部是這幾種」
+    /// 來守（同規則目錄那條的形狀）—— 加一句英文而忘了中文，那一句在兩邊會一模一樣，於是它紅。
+    /// </summary>
+    private static readonly (string En, string Zh)[] ScreenText =
+    [
+        ("scenario: @  (the list names no required controls, so nothing here checks for a short recording)",
+         "情境：@  （清單沒有點名必要控制項，所以這裡沒有東西在擋「紀錄交得不全」）"),
+
+        ("scenario: @  (@ required control(s) present in every recording)",
+         "情境：@  （@ 個必要控制項每一份紀錄裡都在）"),
+
+        ("screens: @ theme(s) recorded (@)",
+         "畫面：錄到 @ 個主題（@）"),
+
+        ("recorded lookups: @ decided, @ reported unknown",
+         "紀錄到的查找：判定了 @ 次，另有 @ 次匯出端說它不知道"),
+
+        ("  !! FAIL @  not found at runtime  [@]  @",
+         "  !! FAIL @  執行期查不到  [@]  @"),
+
+        ("      no static reference to this key (the name is built at runtime)",
+         "      靜態掃不到任何地方引用這個鍵（鍵名是執行期組出來的）"),
+
+        ("      @ possible reference site(s), not narrowed down:",
+         "      有 @ 處可能的引用位置，縮不到一處："),
+
+        ("      the recording resolved it, but this tool says @",
+         "      紀錄說它解得開，而這支工具說它是 @"),
+
+        ("  not decided:",
+         "  沒有判定的："),
+
+        ("decided: @% of the recorded lookups (@ of @)",
+         "判定了：紀錄到的查找有 @%（@/@）"),
+
+        ("cross-checked: @% of the decided lookups (@ of @) had a static reference to compare against",
+         "對帳了：判定到的查找有 @%（@/@）有靜態引用可以拿來比對"),
+
+        ("result is not trustworthy: the fingerprint in @ does not match @",
+         "結果不能信：@ 裡的指紋跟 @ 對不上"),
+
+        ("result is not trustworthy: @ is missing @ control(s) that @ requires: @",
+         "結果不能信：@ 少交了 @ 個控制項，而 @ 指名要有它們：@"),
+
+        ("result is not trustworthy: @ lookup(s) that the recording resolved but this tool reports as dangling",
+         "結果不能信：有 @ 次查找紀錄說解得開，而這支工具把它報成懸空"),
+    ];
+
     private static readonly Lazy<(Regex Re, string Zh)[]> Notes =
         new(() => [..Build(NoteText, whole: true), ..Build(SummaryText, whole: true),
-                   ..Build(MarkdownText, whole: true), ..Build(HtmlText, whole: true)]);
+                   ..Build(MarkdownText, whole: true), ..Build(HtmlText, whole: true),
+                   ..Build(ScreenText, whole: true)]);
     private static readonly Lazy<(Regex Re, string Zh)[]> Fragments = new(() => Build(Pieces, whole: false));
 
     /// <summary>`note:`、`warning:`、`tip:` 與摘要那幾行。翻不到就照英文印。</summary>

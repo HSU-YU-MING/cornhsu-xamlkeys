@@ -323,7 +323,7 @@ if (screens.Count > 0 || fingerprintPath is not null || expectationsPath is not 
         return 2;
     }
 
-    return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, expectationsPath, config, showInfo);
+    return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, expectationsPath, config, showInfo, lang);
 }
 
 // --only 搭 --write-baseline 會寫出一份**只含那個資料夾**的 baseline，而 baseline 是進版控的檔案：
