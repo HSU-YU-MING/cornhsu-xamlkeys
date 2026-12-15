@@ -11,7 +11,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
 ### Added
 - **`--rules` now says which frameworks it reads, and how they differ.** This is the one tool in the
-  set that reads more than WPF — `WPF, WinUI/UWP, Avalonia, Xamarin.Forms` — and the reason it can is
+  set that reads more than WPF — `WPF, WinUI/UWP, Avalonia, Xamarin.Forms, .NET MAUI` — and the reason
+  it can is
   that a resource key is resolved by rules that are readable in the XAML itself. The section names the
   differences, because they are **part of the verdict** rather than a support table: WPF and Avalonia
   resolve a merged key to the *last* dictionary merged, WinUI/UWP resolves in the *inverse* of
@@ -19,10 +20,27 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   reference to one is not dangling. It follows the dialect of the dictionary it is reading, not of the
   run — one tree can mix them.
 
-  **.NET MAUI's namespace is recognised, so its files are read rather than skipped, but its resolution
-  order has not been checked against the framework** — it is currently treated as WPF's. Claiming a
-  framework without checking it is worse than not supporting it, so the catalogue says this out loud
-  instead of listing MAUI as supported. A test pins the sentence.
+  **.NET MAUI's namespace is recognised, so its files are read rather than skipped — and as of
+  2026-12-15 its resolution order has been checked against the framework** instead of inherited from
+  `XamlDialect.Wpf` on a family resemblance. Checked against `dotnet/maui` at the commit
+  `docs/corpus.tsv` pins (`src/Controls/src/Core/ResourceDictionary.cs`):
+  `TryGetMergedDictionaryValue` walks the collection backwards, so the last dictionary merged wins —
+  WPF's rule — and `_innerDictionary` is consulted before anything merged. **The behaviour was
+  already correct, so no finding changes**; what changed is that it is now a verified claim rather
+  than an assumption, pinned by `MauiResolutionOrderTests` (mutation-tested: mapping MAUI to `WinUi`
+  turns two of its four red, and the other two are dialect-independent on purpose, to tell the two
+  kinds of failure apart).
+
+  One layer is still not modelled, and it is **not MAUI-specific**: a `ResourceDictionary` carrying
+  both a `Source` and its own `MergedDictionaries`. MAUI ranks that `Source` above every merged
+  dictionary; this tool ranks it below them. 0 of 3,666 XAML files across the seven MAUI-family
+  corpus projects write that shape, so no rule claims it either way — and settling it would mean
+  knowing what WPF does with the same shape, which is runtime semantics this tool cannot observe.
+
+  **The order rule has not yet had to decide a winner anywhere in the corpus.** 169 merge lists hold
+  355 dictionaries (350 of them readable, 98.6%), and not one list defines the same key in two of
+  them. So what this check removes is a *latent* wrong answer rather than one that is firing — which
+  is also why no finding changes. A rule that has not fired is not the same as a rule that is wrong.
 - **`--rules`: print what this tool reports, without analysing anything.** The last of the four
   tools' CLI differences. Needs no path — someone typing it does not yet know what to scan — and it
   rejects every analysis input rather than ignoring it.

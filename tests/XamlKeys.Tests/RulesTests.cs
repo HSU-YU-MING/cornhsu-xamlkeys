@@ -181,8 +181,9 @@ public class RulesTests : IDisposable
 
     [Fact] // ⚠ 這一節講的是這支工具唯一真正的特色：它是四件套裡唯一讀超過 WPF 的。釘住每個
            // 框架的解析規則，因為那是**判定的一部分**（WinUI 是反序），不是介紹文字。
-           // MAUI 那一句也釘住 —— 它的命名空間認得、所以檔案讀得到，但解析順序沒有對框架查過，
-           // 現在當成 WPF 的。宣稱支援而沒實查過比不支援糟，所以那句話要在目錄裡，不能縮掉
+           // MAUI 那幾句也釘住 —— 它的順序 2026-12-15 查過了（跟 WPF 同一條），但「同一個字典既有
+           // Source= 又有 MergedDictionaries」那一層兩邊不一樣、而且語料 0 筆所以沒做。查過的事實
+           // 與沒做的那一層都要在目錄裡：只留前者就變成一張支援表上的勾
     public void The_catalogue_says_which_frameworks_it_reads_and_how_they_differ()
     {
         var text = Run("--rules").Out;
@@ -197,9 +198,11 @@ public class RulesTests : IDisposable
         Assert.Contains("INVERSE", text, StringComparison.Ordinal);
         Assert.Contains("LAST dictionary merged", text, StringComparison.Ordinal);
         Assert.Contains("device styles", text, StringComparison.Ordinal);
-        // MAUI：讀得到，但沒查過
+        // MAUI：讀得到，而且 2026-12-15 對著框架原始碼查過了（MauiResolutionOrderTests 釘判定本身）
         Assert.Contains(".NET MAUI", text, StringComparison.Ordinal);
-        Assert.Contains("has not been checked", text, StringComparison.Ordinal);
+        Assert.Contains("checked against the framework's own source", text, StringComparison.Ordinal);
+        // 查過了不代表每一層都模型化了：那一層要留在目錄裡，不能縮掉
+        Assert.Contains("not MAUI-specific", text, StringComparison.Ordinal);
     }
 
     [Fact]
