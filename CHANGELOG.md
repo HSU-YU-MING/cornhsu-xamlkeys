@@ -231,7 +231,25 @@ If your workflow writes `root` in one of the ways below, or your XAML is in a fo
 needs encoding, code scanning alerts move to the right file: expect the ones at the old path to close and new ones
 to open.
 
+### Upgrading
+- 原本 exit 0 或 1 的 `--screen` 執行，如果紀錄解析到了這支工具判為懸空的鍵，現在會是 **exit 3**。
+  那是真的對不上，要先查是哪一邊錯 —— 多半是這支工具有盲點（外部字典、程式載入的字典、
+  組出來的鍵名），修的地方在靜態那一側，不是把紀錄改掉。
+- `LookupAudit.Run` 多了第三個必要參數 `staticallyDangling`（函式庫使用者才會碰到）。
+  刻意沒有預設值：給空集合等於關掉對帳，而那要是一個看得見的決定。
+
 ### Fixed
+- **`--screen` 入口真的拿靜態判定對帳了（之前是匯出端的一面之詞）。** 這個入口一直都收著靜態引用，
+  但只拿來當「鍵 → 原始碼位置」的索引 —— 這支工具對同一個鍵的判定（包含 fail 級的 `dangling-static`）
+  放在旁邊從來沒有被比過。現在紀錄說查到了、而這支工具說「整棵樹都沒有定義它」的時候，
+  報告會印 `?? lookup-disagrees` 並 **exit 3（結果不能信）**，照 XamlFit 的
+  `measurement-disagrees` 形狀 —— 不是多一筆 fail，因為錯的是這支工具不是使用者。
+  ⚠ 反方向（紀錄說找不到、這支說定義得到）**刻意不算打架**：那正是 `out-of-scope` 在講的事，
+  兩邊都對；做成打架的話每一個真的 out-of-scope 都會變成紅燈。
+- **摘要多一行對帳率**：`cross-checked: N% of the decided lookups (x of y) had a static reference
+  to compare against`，一律印、連 0% 都印。低的時候代表這份報告大多靠匯出端自己說
+  （鍵名是執行期組出來的時候靜態一筆引用都沒有，那一次查找沒有第二個來源撐著）。
+
 - **兩條 fail 級規則說的 WPF 事實改對了（判定沒變，只有說明）。** 它們是這支唯二會擋別人 PR 的判定，
   而憑什麼是 fail 全靠這兩句話 —— 2026-12-15 拿**真的編譯過的 WPF App** 量過之後兩句都要改：
 

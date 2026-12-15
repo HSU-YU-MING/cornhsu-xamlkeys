@@ -135,6 +135,7 @@ recorded lookups: 2 decided, 2 reported unknown
     reported-unknown          2
     key-never-observed        9
 decided: 50.0% of the recorded lookups (2 of 4)
+cross-checked: 100.0% of the decided lookups (2 of 2) had a static reference to compare against
 ```
 
 三種結果刻意分開：

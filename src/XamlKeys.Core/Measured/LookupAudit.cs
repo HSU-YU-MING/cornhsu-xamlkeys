@@ -43,6 +43,23 @@ public sealed record RecordedViolation(
     public bool Ambiguous => Candidates.Count > 1;
 }
 
+/// <summary>
+/// 紀錄說查找成功，而靜態分析說「整棵樹都沒有定義這個鍵」—— 兩邊打架。
+///
+/// ⚠ 這是這個入口**唯一**真的在對帳的地方，而且方向是刻意挑的：靜態那邊的
+/// <see cref="FindingKind.DanglingStatic"/> 是 fail 級、會擋別人的 PR，所以「它說沒有、
+/// App 卻真的查到了」代表靜態分析有盲點，**那份報告整個不能信**。
+///
+/// 反方向（紀錄說 NotFound、靜態說有定義）**刻意不算打架**：鍵定義得到、但定義在那個控制項
+/// 看不見的作用域裡，正是 <see cref="FindingKind.OutOfScope"/> 在講的那件事 —— 兩邊都對。
+///
+/// ⚠ 照 XamlFit 的形狀（<c>measurement-disagrees</c>）：對不上是 <b>exit 3（結果不能信）</b>，
+/// 不是多一筆 fail。四支一律 3 = 結果不能信，不要在這裡發明第五種。
+/// </summary>
+public sealed record LookupDisagreement(
+    string Screen, string Theme, string ControlId, string Key, string StaticVerdict,
+    IReadOnlyList<LookupCandidate> Candidates);
+
 /// <summary>一個評不了的位置。</summary>
 public sealed record LookupGapSite(LookupGap Reason, string Screen, string Theme, string Where);
 
@@ -51,6 +68,16 @@ public sealed class LookupResultSet
 {
     public required IReadOnlyList<RecordedViolation> Violations { get; init; }
     public required IReadOnlyList<LookupGapSite> Gaps { get; init; }
+
+    /// <summary>兩邊打架的查找。<b>一筆就讓結果不可信</b>（exit 3），見 <see cref="LookupDisagreement"/>。</summary>
+    public required IReadOnlyList<LookupDisagreement> Disagreements { get; init; }
+
+    /// <summary>真的拿靜態判定對過帳的查找次數 —— 鍵在靜態那邊有引用、所以問得出「靜態怎麼說」。
+    ///
+    /// ⚠ 這個數字存在的理由跟 XamlFit 的 <c>CrossChecked</c> 一樣：**對帳率低就代表這份報告
+    /// 大多靠匯出端自己說**。鍵名是執行期組出來的時候靜態一筆引用都沒有，那一次查找就只有
+    /// 匯出端的一面之詞 —— 它照樣算判定（<see cref="Decided"/>），但沒有第二個來源撐著。</summary>
+    public required int CrossChecked { get; init; }
 
     /// <summary>真的判定過的查找次數（Found 加 NotFound）。分母是它加上 <see cref="ReportedUnknown"/> ——
     /// 沒走到的查找不進分母，那不是「量不到」，是「這次沒用到」。</summary>
@@ -68,6 +95,9 @@ public sealed class LookupResultSet
     /// <summary>判定率：判定過的 ÷（判定過的 ＋ 說不知道的）。</summary>
     public double CoveragePercent =>
         Decided + ReportedUnknown == 0 ? 0 : 100.0 * Decided / (Decided + ReportedUnknown);
+    /// <summary>對帳率：對過帳的 ÷ 判定過的。分母刻意用 <see cref="Decided"/> ——
+    /// 「說不知道」的那些本來就沒有要判，不該稀釋這個數字。</summary>
+    public double CrossCheckedPercent => Decided == 0 ? 0 : 100.0 * CrossChecked / Decided;
 }
 
 /// <summary>
@@ -79,7 +109,13 @@ public sealed class LookupResultSet
 /// </summary>
 public static class LookupAudit
 {
-    public static LookupResultSet Run(IReadOnlyList<ScreenRecording> screens, IReadOnlyList<KeyReference> statics)
+    /// <param name="staticallyDangling">靜態分析判定「整棵樹都沒有定義」的鍵（dangling-static／dangling-dynamic）。
+    /// 拿來對帳用的，見 <see cref="LookupDisagreement"/>。⚠ 這個參數刻意**沒有**預設值：
+    /// 給空集合等於關掉對帳，而那要是一個看得見的決定，不是漏傳一個參數的副作用。</param>
+    public static LookupResultSet Run(
+        IReadOnlyList<ScreenRecording> screens,
+        IReadOnlyList<KeyReference> statics,
+        IReadOnlySet<string> staticallyDangling)
     {
         var byKey = statics
             .GroupBy(r => r.Key, StringComparer.Ordinal)
@@ -93,9 +129,11 @@ public static class LookupAudit
                 StringComparer.Ordinal);
 
         var violations = new List<RecordedViolation>();
+        var disagreements = new List<LookupDisagreement>();
         var gaps = new List<LookupGapSite>();
         var observed = new HashSet<string>(StringComparer.Ordinal);
         var decided = 0;
+        var crossChecked = 0;
         var unknown = 0;
 
         foreach (var screen in screens)
@@ -122,13 +160,34 @@ public static class LookupAudit
                     {
                         case LookupStatus.Found:
                             decided++;
+
+                            // 靜態那邊有這個鍵的引用，才問得出「靜態怎麼說」。鍵名是執行期組出來的時候
+                            // 一筆引用都沒有 —— 那一次查找就只有匯出端的一面之詞，算判定但不算對過帳。
+                            if (byKey.TryGetValue(lookup.Key, out var cited))
+                            {
+                                crossChecked++;
+
+                                // ⚠ 靜態說「整棵樹都沒有定義它」，App 卻真的查到了 —— 靜態有盲點。
+                                //   那個判定是 fail 級、會擋別人的 PR，所以整份報告不能信（exit 3）。
+                                if (staticallyDangling.Contains(lookup.Key))
+                                    disagreements.Add(new LookupDisagreement(
+                                        screen.Path, theme, control.Id, lookup.Key,
+                                        "nothing in the tree defines it", cited));
+                            }
+
                             break;
 
                         case LookupStatus.NotFound:
                             decided++;
+
+                            // ⚠ 這一臂也算對帳：靜態說懸空、紀錄也說找不到 —— 兩邊的答案真的被比過，
+                            //   只是**一致**所以沒有東西要報。漏掉這裡的話，一份滿是查找失敗的報告會印
+                            //   「對帳率 0%」，而它其實是完全對過帳的 —— 那個數字反而會誤導人。
+                            var cites = byKey.TryGetValue(lookup.Key, out var found) ? found : [];
+                            if (cites.Count > 0) crossChecked++;
+
                             violations.Add(new RecordedViolation(
-                                screen.Path, theme, control.Id, lookup.Key,
-                                byKey.TryGetValue(lookup.Key, out var found) ? found : []));
+                                screen.Path, theme, control.Id, lookup.Key, cites));
                             break;
 
                         default:
@@ -149,8 +208,10 @@ public static class LookupAudit
         return new LookupResultSet
         {
             Violations = violations,
+            Disagreements = disagreements,
             Gaps = gaps,
             Decided = decided,
+            CrossChecked = crossChecked,
             ReportedUnknown = unknown,
             Themes = screens.Select(s => s.Combination.Theme).Distinct(StringComparer.Ordinal)
                             .OrderBy(t => t, StringComparer.Ordinal).ToList(),

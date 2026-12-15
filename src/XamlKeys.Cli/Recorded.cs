@@ -111,7 +111,14 @@ internal static class Recorded
             return 3;
         }
 
-        var result = LookupAudit.Run(screens, statics.CollectedReferences);
+        // 對帳用的：靜態判定「整棵樹都沒有定義」的那些鍵。紀錄說查到了就是兩邊打架（exit 3）。
+        // ⚠ 只收這兩種。out-of-scope 是「定義得到、但那個控制項看不見」—— 紀錄說 NotFound 跟它不衝突。
+        var dangling = statics.Findings
+            .Where(x => x.Kind is FindingKind.DanglingStatic or FindingKind.DanglingDynamic)
+            .Select(x => x.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var result = LookupAudit.Run(screens, statics.CollectedReferences, dangling);
         Print(result, list, showInfo);
         return Decide(result);
     }
@@ -152,6 +159,15 @@ internal static class Recorded
                             $"({v.Candidates[0].Kind})");
         }
 
+        // ⚠ 跟上面的 FAIL 分開印，而且用 ?? 不是 !! —— 這不是「使用者寫錯了」，是「這份報告不能信」。
+        foreach (var d in r.Disagreements)
+        {
+            o.WriteLine($"  ?? lookup-disagrees {Report.OneLine(d.Key)}  " +
+                        $"[{Report.OneLine(d.Theme)}]  {Report.OneLine(d.ControlId)}");
+            o.WriteLine($"      the recording resolved it, but this tool says {Report.OneLine(d.StaticVerdict)}");
+            foreach (var c in d.Candidates)
+                o.WriteLine($"      - {Report.LineStart(c.File)}:{c.Line} ({c.Kind})");
+        }
         // 每一條寬鬆的路都要有計數（憲法第 2 條）。預設只印有發生的那幾條。
         var reasons = new (LookupGap Gap, string Label)[]
         {
@@ -174,6 +190,11 @@ internal static class Recorded
 
         o.WriteLine($"decided: {r.CoveragePercent:F1}% of the recorded lookups " +
                     $"({r.Decided} of {r.Decided + r.ReportedUnknown})");
+
+        // ⚠ 這個數字要一律印，連 0% 都印：低的時候代表這份報告大多靠匯出端自己說，
+        //   而那正是使用者該知道的事（同 XamlFit 的 cross-checked）。
+        o.WriteLine($"cross-checked: {r.CrossCheckedPercent:F1}% of the decided lookups " +
+                    $"({r.CrossChecked} of {r.Decided}) had a static reference to compare against");
     }
 
     private static int Decide(LookupResultSet r)
@@ -181,6 +202,16 @@ internal static class Recorded
         // ⚠ 順序跟靜態入口一樣：「不可信」排在「有違規」前面。
         //   一次都沒判定到的時候 violations 必然是空的 —— 綠燈放行就是謊報健康。
         if (r.Decided == 0) return 3;
+
+        // ⚠ 照 XamlFit 的形狀（measurement-disagrees）：兩邊打架是「結果不能信」，不是多一筆 fail。
+        //   排在 violations 前面 —— 靜態有盲點的時候，那幾筆 FAIL 自己也可能是錯的。
+        if (r.Disagreements.Count > 0)
+        {
+            Console.Error.WriteLine(
+                $"result is not trustworthy: {r.Disagreements.Count} lookup(s) that the recording resolved " +
+                "but this tool reports as dangling");
+            return 3;
+        }
 
         // Gaps 一條都不擋版（第一不變量）。只有匯出端明寫 NotFound 的那幾次會擋。
         //
