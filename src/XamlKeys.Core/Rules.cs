@@ -132,9 +132,9 @@ public static class Rules
         // ⚠ 框架名與下面那張小表的左欄不翻：那是識別字。左欄補到 19 欄寬，右欄才對得齊 ——
         //   「WPF、Avalonia」用全角頓號剛好也是 13 欄，所以兩種語言同一個補法
         Para(lang.T(
-            "reads   WPF, WinUI/UWP, Avalonia, Xamarin.Forms\n"
+            "reads   WPF, WinUI/UWP, Avalonia, Xamarin.Forms, .NET MAUI\n"
             + "Both .xaml and .axaml are scanned.",
-            "讀取    WPF、WinUI/UWP、Avalonia、Xamarin.Forms\n"
+            "讀取    WPF、WinUI/UWP、Avalonia、Xamarin.Forms、.NET MAUI\n"
             + ".xaml 與 .axaml 都會掃。"));
         o.WriteLine();
         Para(lang.T(
@@ -147,22 +147,32 @@ public static class Rules
             + "整跑的方言 —— 同一棵樹裡可以混著用："));
         Para(lang.T(
             "WPF, Avalonia      a merged key resolves to the LAST dictionary merged\n"
+            + "MAUI               the LAST one too — checked against the framework's own\n"
+            + "                   source, not assumed from the family resemblance\n"
             + "WinUI/UWP          resolves in the INVERSE of declaration order\n"
             + "Xamarin.Forms      its device styles are keys the framework defines, so a\n"
             + "                   reference to one is not dangling",
             "WPF、Avalonia      合併進來的鍵，解析到**最後**合併的那一本\n"
+            + "MAUI               也是最後那一本 —— 對著框架自己的原始碼查過的，\n"
+            + "                   不是看它長得像 WPF 就當成一樣\n"
             + "WinUI/UWP          照宣告順序的**反序**解析\n"
             + "Xamarin.Forms      它的 device style 是框架自己定義的鍵，所以引用它\n"
             + "                   不算死引用"), indent: "    ");
         o.WriteLine();
         Para(lang.T(
-            ".NET MAUI's own namespace is recognised, so its files are read rather than skipped,\n"
-            + "but its resolution order has not been checked against the framework — it is treated as\n"
-            + "WPF's. Claiming a framework without checking it is worse than not supporting it, so\n"
-            + "this is said here rather than in a support table.",
-            ".NET MAUI 自己的命名空間認得，所以它的檔是讀進來的、不是跳過；但它的解析順序沒有\n"
-            + "對框架查過 —— 現在當成 WPF 的。宣稱支援而沒有實查過，比不支援糟，所以這句話寫在\n"
-            + "目錄裡，不是寫在一張支援表上。"));
+            ".NET MAUI's merged order was checked against the framework's own source (dotnet/maui,\n"
+            + "at the commit this tool's corpus pins): merged dictionaries are walked BACKWARDS, so\n"
+            + "the last one merged wins — WPF's rule — and a dictionary's own keys are checked before\n"
+            + "anything it merges. What is still not modelled is not MAUI-specific: a dictionary\n"
+            + "carrying BOTH a Source and its own MergedDictionaries. MAUI ranks that Source above\n"
+            + "every merged dictionary; this tool ranks it below them. No project in the corpus\n"
+            + "writes that shape (0 of 3,666 MAUI XAML files), so no rule claims it either way.",
+            ".NET MAUI 的合併順序對著框架自己的原始碼查過了（dotnet/maui，語料釘的那個 commit）：\n"
+            + "合併字典是**反向**走的，所以最後合併的那一本贏 —— 跟 WPF 同一條；字典自己的鍵也\n"
+            + "排在它合併進來的任何一本前面。還沒模型化的那一層**不是 MAUI 專屬的**：同一個字典\n"
+            + "既寫了 Source、又有自己的 MergedDictionaries 時，MAUI 把那個 Source 排在所有合併\n"
+            + "字典**之上**，這支工具把它排在**之下**。語料裡沒有任何專案這樣寫（3,666 個 MAUI\n"
+            + "XAML 檔裡 0 個），所以兩邊都不下判斷。"));
 
         Head(lang.T("exit codes", "退出碼"));
         // 退出碼的數字與旗標名不翻：識別字

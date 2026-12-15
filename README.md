@@ -427,13 +427,22 @@ because one tree can mix them:
 | | |
 |---|---|
 | WPF, Avalonia | a merged key resolves to the **last** dictionary merged |
+| .NET MAUI | the **last** one too — checked against the framework's own source, not assumed |
 | WinUI/UWP | resolves in the **inverse** of declaration order |
 | Xamarin.Forms | its device styles are keys the framework defines, so a reference to one is not dangling |
 
-**.NET MAUI's own namespace is recognised, so its files are read rather than skipped, but its
-resolution order has not been checked against the framework** — it is treated as WPF's. Claiming a
-framework without checking it is worse than not supporting it, so this is said here rather than in a
-support table.
+**.NET MAUI's merged order was checked against the framework's own source on 2026-12-15** — `dotnet/maui`
+at the commit [`docs/corpus.tsv`](docs/corpus.tsv) pins, `src/Controls/src/Core/ResourceDictionary.cs`:
+`TryGetMergedDictionaryValue` walks the collection backwards, so the last dictionary merged wins, exactly
+as in WPF, and `_innerDictionary` is checked before anything merged. The order is pinned by
+[`MauiResolutionOrderTests`](tests/XamlKeys.Tests/MauiResolutionOrderTests.cs), which goes red if MAUI is
+ever mapped to WinUI's inverse order.
+
+One layer is still not modelled, and it is **not MAUI-specific**: a `ResourceDictionary` that carries both
+a `Source` and its own `MergedDictionaries`. MAUI ranks that `Source` above every merged dictionary; this
+tool ranks it below them. No project in the corpus writes that shape — 0 of 3,666 XAML files across the
+seven MAUI-family projects — so no rule claims it either way. Settling it would mean knowing what WPF does
+with the same shape, which is runtime semantics this tool has no way to observe.
 
 ## Known limitations
 

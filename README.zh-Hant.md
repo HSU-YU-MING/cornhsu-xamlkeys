@@ -301,11 +301,21 @@ xamlkeys --rules      # 框架那一節就在裡面，跟「它找什麼」放�
 | | |
 |---|---|
 | WPF、Avalonia | 合併進來的鍵解析到**最後**合併的那一本 |
+| .NET MAUI | 也是**最後**那一本 —— 對著框架自己的原始碼查過，不是看它像 WPF 就當成一樣 |
 | WinUI／UWP | 依宣告順序的**反向**解析 |
 | Xamarin.Forms | 它的 device styles 是框架自己定義的鍵，所以引用到它不算懸空 |
 
-**.NET MAUI 的命名空間認得，所以它的檔案讀得到、不會被跳過，但它的解析順序沒有對框架實查過** ——
-現在當成 WPF 的。宣稱支援而沒有實查過比不支援糟，所以這句話寫在這裡，而不是在支援表上打一個勾。
+**.NET MAUI 的合併順序 2026-12-15 對著框架自己的原始碼查過了** —— `dotnet/maui`
+在 [`docs/corpus.tsv`](docs/corpus.tsv) 釘的那個 commit，`src/Controls/src/Core/ResourceDictionary.cs`：
+`TryGetMergedDictionaryValue` 是**反向**走整個集合的，所以最後合併的那一本贏，跟 WPF 完全一樣；
+而且 `_innerDictionary`（字典自己的鍵）排在所有合併進來的前面。這個順序由
+[`MauiResolutionOrderTests`](tests/XamlKeys.Tests/MauiResolutionOrderTests.cs) 釘住 ——
+有人把 MAUI 改對到 WinUI 的反序去，那組測試就會紅。
+
+還有一層沒有模型化，而且它**不是 MAUI 專屬的**：同一個 `ResourceDictionary` 既寫了 `Source`、
+又有自己的 `MergedDictionaries`。MAUI 把那個 `Source` 排在**所有**合併字典之上，這支工具把它排在
+之下。語料裡沒有任何專案這樣寫 —— MAUI 家族七個專案、3,666 個 XAML 檔裡 0 個 —— 所以兩邊都不下
+判斷。要判誰對，得先知道 WPF 對同一種寫法做什麼，而那是執行期語意，這支工具沒有辦法觀察。
 
 ## 已知盲區
 

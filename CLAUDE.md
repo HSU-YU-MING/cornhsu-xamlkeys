@@ -240,9 +240,22 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
 - ⚠ **解析順序跟的是「正在看的那本字典」的方言，不是整次執行的方言**（`loserDict.Dialect`）。
   一棵樹裡可以混著 WPF、WinUI 與 Avalonia，所以不能在入口決定一次就套到底。
 - ⚠ `XamlDialect` 只有 `Wpf` 與 `WinUi` 兩個值。**Avalonia 走的是 `Wpf`**（兩者都是「最後合併的那本贏」），
-  訊息措辭靠 `ctx.AvaloniaFiles` 分開；**MAUI 也走 `Wpf`，而那個順序沒有對框架實查過**。
-  `--rules` 的 frameworks 一節把這件事明講出來，README 兩種語言也都寫了 —— 宣稱支援而沒實查過比
-  不支援糟（憲法第 3 條）。**要加 MAUI 的支援，先查它的解析順序，不是先在表上打勾。**
+  訊息措辭靠 `ctx.AvaloniaFiles` 分開；**MAUI 也走 `Wpf`，而那是 2026-12-15 對著框架原始碼查過的**
+  （`dotnet/maui` 語料釘的那個 commit，`src/Controls/src/Core/ResourceDictionary.cs`：
+  `TryGetMergedDictionaryValue` 是 `for (i = Count - 1; i >= 0; i--)`，所以最後合併的那一本贏；
+  `_innerDictionary` 排在它前面，等於「字典自己的鍵贏過它合併進來的」）。
+  `MauiResolutionOrderTests` 釘住這個**對應**：把 MAUI 改對到 `WinUi` 會紅（實際變異過，4 條裡 2 條紅 ——
+  另外 2 條本來就跟方言無關，刻意留著當分辨器）。
+  ⚠ **還沒模型化的那一層不是 MAUI 專屬的**：同一個字典既有 `Source=` 又有自己的 `MergedDictionaries` 時，
+  這支工具把 `Source` 當成 `Merged[0]`、WPF 方言反轉之後它變成**最低**優先；MAUI 的 `_mergedInstance`
+  卻排在所有 `MergedDictionaries` **之上**。要判誰對得先知道 WPF 對同一種寫法做什麼 —— 那是執行期語意，
+  這支工具沒有任何能跑真的 WPF 的東西（四件套工作清單第 4 項）。**量過才決定不做**：MAUI 家族七個語料專案、
+  3,666 個 XAML 檔裡這種寫法 0 個（3 筆是 `Source=` 配自己的鍵，那一種兩邊都是自己的鍵贏，沒有分歧）。
+  沒有語料證據說它卡住了誰 → 不加規則（憲法第 3 條），但也不假裝查過。
+  ⚠ **順序這條規則在語料裡還沒有真的判過誰輸誰贏。** 合併 ≥2 本的清單有 169 份、字典 355 本
+  （路徑解析得開 350 本，98.6%），但**沒有一份**裡面有同一個鍵定義在兩本以上。所以這次查核拿掉的是
+  一個**潛在**的錯答案，不是一個正在開火的 —— 這也是為什麼一筆 finding 都不會變。
+  別把它讀成「查了也沒用」：規則沒開火跟規則是錯的，是完全不同的兩件事。
 - ⚠ `EnumerateFiles` **完全沒有排序**（直接 `yield` 檔案系統給的順序），所以 `*.xaml` 與
   `*.axaml` 各列舉一次再 `Concat` 在這裡是無害的。**這跟另外三支不是同一個形狀** —— 它們的列舉
   自己會排序，接起來會得到兩段各自排好的清單，所以它們收的是「一組副檔名、走一趟」。
