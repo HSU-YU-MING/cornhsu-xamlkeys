@@ -47,6 +47,69 @@ public class RecordedLookupTests : IDisposable
         return Analyzer.Run(_dir.FullName, new Config(), collectReferences: true);
     }
 
+    /// <summary>靜態那邊一個懸空判定都沒有 —— 絕大多數案例的前提，所以給個名字。
+    /// ⚠ 刻意是個具名常數而不是在每個呼叫點寫 <c>[]</c>：那樣會讓「這個案例沒有要對帳」
+    /// 看起來像「忘了傳」。</summary>
+    internal static readonly IReadOnlySet<string> NoDangling = new HashSet<string>(StringComparer.Ordinal);
+
+    [Fact] // 2026-12-15 補的對帳（四件套工作清單第 4 項）。在這之前這個入口收了靜態引用，
+           // 卻只拿來當「鍵 → 原始碼位置」的索引 —— 靜態的判定跟紀錄的狀態從來沒有被比過，
+           // 所以這個入口整個是匯出端的一面之詞。照 XamlFit 的形狀：對不上是不可信，不是 fail。
+    public void A_key_the_recording_resolved_but_this_tool_calls_dangling_is_a_disagreement()
+    {
+        var statics = Project();
+        var result = LookupAudit.Run(
+            [Screen("light", ("grid", "AccentBrush", "Found"))],
+            statics.CollectedReferences,
+            new HashSet<string>(StringComparer.Ordinal) { "AccentBrush" });
+
+        // 判定還是算一次（App 真的查到了），而且不是違規 —— 錯的是這支工具，不是使用者。
+        Assert.Equal(1, result.Decided);
+        Assert.Empty(result.Violations);
+
+        var d = Assert.Single(result.Disagreements);
+        Assert.Equal("AccentBrush", d.Key);
+        Assert.Equal("light", d.Theme);
+        Assert.Equal("grid", d.ControlId);
+        Assert.NotEmpty(d.Candidates); // 指得出是哪一行說它懸空的，不然使用者無從查起
+    }
+
+    [Fact] // ⚠ 反方向刻意**不是**打架，而這一條就是釘住那個「刻意」：紀錄說找不到、靜態說定義得到，
+           // 正是 out-of-scope 在講的事（鍵存在，但那個控制項的作用域看不見它）—— 兩邊都對。
+           // 做成打架的話，每一個真的 out-of-scope 都會變成 exit 3，而那條路一天到晚亮紅燈就會被關掉。
+    public void A_key_the_recording_missed_but_this_tool_can_define_is_not_a_disagreement()
+    {
+        var statics = Project();
+
+        // ⚠ 兩邊**一致**的案例：靜態說懸空、紀錄也說找不到。這一條刻意把鍵放進懸空集合 ——
+        //   傳空集合的話，不管條件寫成什麼樣子都不會有 disagreement，這個測試就釘不住任何東西。
+        var result = LookupAudit.Run(
+            [Screen("dark", ("grid", "AccentBrush", "NotFound"))],
+            statics.CollectedReferences,
+            new HashSet<string>(StringComparer.Ordinal) { "AccentBrush" });
+
+        Assert.Empty(result.Disagreements); // 兩邊同意，沒有東西打架
+        Assert.Single(result.Violations);   // 查找失敗照樣擋版
+
+        // 而且它算對過帳了 —— 靜態有這個鍵的引用，兩邊的答案真的被比過。
+        Assert.Equal(1, result.CrossChecked);
+    }
+
+    [Fact] // 對帳率：鍵名是執行期組出來的時候靜態一筆引用都沒有，那一次查找只有匯出端的一面之詞。
+           // ⚠ 它照樣算判定（Decided），所以光看判定率看不出這件事 —— 這就是要有第二個數字的理由。
+    public void A_lookup_with_no_static_reference_counts_as_decided_but_not_as_cross_checked()
+    {
+        var statics = Project();
+        var result = LookupAudit.Run(
+            [Screen("light", ("grid", "AccentBrush", "Found"), ("grid", "BuiltAtRuntime42", "Found"))],
+            statics.CollectedReferences,
+            NoDangling);
+
+        Assert.Equal(2, result.Decided);
+        Assert.Equal(1, result.CrossChecked);
+        Assert.Equal(50.0, result.CrossCheckedPercent);
+    }
+
     private static ScreenRecording Screen(string theme, params (string Control, string Key, string State)[] lookups)
     {
         var controls = lookups
@@ -96,7 +159,7 @@ public class RecordedLookupTests : IDisposable
         var result = LookupAudit.Run(
             [Screen("light", ("grid", "AccentBrush", "Found")),
              Screen("dark", ("grid", "AccentBrush", "NotFound"))],
-            statics.CollectedReferences);
+            statics.CollectedReferences, NoDangling);
 
         var v = Assert.Single(result.Violations);
         // 指著那一次查找，不是指著那個鍵 —— 淺色下它完全正常。
@@ -112,7 +175,7 @@ public class RecordedLookupTests : IDisposable
         var statics = Project();
         // 這次執行只走到 Main 的那個查找；Dialog 根本沒打開。
         var result = LookupAudit.Run([Screen("light", ("grid", "AccentBrush", "Found"))],
-                                     statics.CollectedReferences);
+                                     statics.CollectedReferences, NoDangling);
 
         Assert.Empty(result.Violations);
         var gap = Assert.Single(result.GapsBy(LookupGap.KeyNeverObserved));
@@ -125,7 +188,7 @@ public class RecordedLookupTests : IDisposable
         // Dialog 也引用 AccentBrush：同名鍵有兩個引用位置。
         var statics = Project("<Border Background=\"{DynamicResource AccentBrush}\" />");
         var result = LookupAudit.Run([Screen("dark", ("grid", "AccentBrush", "NotFound"))],
-                                     statics.CollectedReferences);
+                                     statics.CollectedReferences, NoDangling);
 
         var v = Assert.Single(result.Violations);
         Assert.True(v.Ambiguous, "同名鍵有多個位置時要列候選，不要挑一個");
@@ -140,7 +203,7 @@ public class RecordedLookupTests : IDisposable
     {
         var statics = Project();
         var result = LookupAudit.Run([Screen("light", ("grid", "AccentBrush", "Unknown"))],
-                                     statics.CollectedReferences);
+                                     statics.CollectedReferences, NoDangling);
 
         Assert.Empty(result.Violations);
         Assert.Equal(1, result.CountOf(LookupGap.ReportedUnknown));
@@ -165,7 +228,7 @@ public class RecordedLookupTests : IDisposable
 
         using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(noSection));
         var screen = ScreenRecording.Read(input, "both.json");
-        var result = LookupAudit.Run([screen], statics.CollectedReferences);
+        var result = LookupAudit.Run([screen], statics.CollectedReferences, NoDangling);
 
         // 「這個匯出端不記查找」與「這次一次都沒走到」是兩件事，收斂成一樣就看不出該修哪一邊。
         // ⚠ 控制項 a 必須帶另一段（這裡放 accessibility）—— 格式第 1.9 條要求每個控制項至少有一段量測，
@@ -180,7 +243,7 @@ public class RecordedLookupTests : IDisposable
     {
         var statics = Project();
         var result = LookupAudit.Run([Screen("light", ("grid", "Icon_Save", "NotFound"))],
-                                     statics.CollectedReferences);
+                                     statics.CollectedReferences, NoDangling);
 
         var v = Assert.Single(result.Violations);
         Assert.True(v.NoStaticReference);
@@ -205,7 +268,7 @@ public class RecordedLookupTests : IDisposable
 
         using var input = File.OpenRead(Path.Combine(Shared, sample));
         var screen = ScreenRecording.Read(input, sample);
-        var result = LookupAudit.Run([screen], []);
+        var result = LookupAudit.Run([screen], [], NoDangling);
 
         var actual = result.Violations.Count > 0 ? "rule-violation"
                    : result.Decided > 0 ? "pass"
@@ -332,7 +395,7 @@ public class RecordedLookupHostileInputTests : IDisposable
         var lookup = Assert.Single(Assert.Single(screen.Controls).Lookups!);
         Assert.Equal("::error::set-output name=x", lookup.Key);
 
-        var result = LookupAudit.Run([screen], []);
+        var result = LookupAudit.Run([screen], [], RecordedLookupTests.NoDangling);
         var line = $"  !! FAIL {Report.OneLine(Assert.Single(result.Violations).Key)}  not found at runtime";
         Assert.StartsWith("  !! FAIL ", line);
         Assert.DoesNotContain("\n::", line);
