@@ -29,7 +29,7 @@ xamlkeys path/to/your/wpf/project
 | Kind | Severity | What it means |
 |---|---|---|
 | `dangling-static` | **fail** | `{StaticResource K}` — or WinUI/UWP `{ThemeResource K}` — and nothing defines `K`. Throws at runtime — on load, or, inside a Style setter, the first time that property is used (a `FocusVisualStyle` setter waits for keyboard focus, so the window opens fine and crashes later). An unresolvable ThemeResource is a XAML parse exception just like StaticResource. |
-| `duplicate-key` | **fail** | The same `x:Key` twice in one dictionary. The parser throws at load time; the compiler does not check this. |
+| `duplicate-key` | **fail** | The same `x:Key` twice in one dictionary. A dictionary **in its own file** compiles without an error and throws when it loads; written **inline** in a compiled XAML file, the markup compiler stops it with `MC3020`. Both shapes were measured against a real compiled WPF app on 2026-12-15. |
 | `dangling-dynamic` | warn | `{DynamicResource K}` (or a lookup from code) and nothing defines `K`. Falls back silently. |
 | `out-of-scope` | warn | `K` exists in this project but not where this reference can see it. |
 | `shadowed` | warn | Merge order makes this definition unreachable, and the winner has **different** content. |
@@ -354,7 +354,7 @@ severity and — the part a catalogue usually leaves out — **what happens if y
 
 ```
   XK0001  dangling-static     fail
-        the app throws at load: WPF raises ResourceReferenceKeyNotFoundException
+        the app throws XamlParseException at load; the compiler does not catch it
   XK0003  dangling-dynamic    warn
         no throw: the property falls back to its default, so the screen is wrong but running
   XK0008  external            info                  (?)

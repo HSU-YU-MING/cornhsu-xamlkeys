@@ -18,14 +18,24 @@ public enum Severity
 public enum FindingKind
 {
     /// <summary>{StaticResource K} 在作用域裡找不到 K，而且全專案都沒有這個鍵。
-    /// 執行期 WPF 會丟 ResourceReferenceKeyNotFoundException —— App 直接掛。</summary>
+    /// 執行期 App 直接掛：WPF 丟 <c>XamlParseException</c>，內層是「找不到名為 'K' 的資源」。
+    /// ⚠ <b>不是 <c>ResourceReferenceKeyNotFoundException</c></b> —— 那一個是 <c>FindResource</c> 丟的，
+    /// 不是 XAML 裡的 StaticResource。2026-12-15 拿真的編譯過的 WPF App 量過（四件套工作清單第 4 項），
+    /// 在那之前這裡寫的是錯的那一個。編譯器<b>不擋</b>（實測 0 errors）。</summary>
     DanglingStatic,
 
     /// <summary>{DynamicResource K} / {ThemeResource K} 找不到。退回預設值，不爆但畫面會怪。</summary>
     DanglingDynamic,
 
-    /// <summary>同一本字典裡同一個鍵定義了兩次。這是**非法 XAML** ——
-    /// 微軟文件明寫鍵在單一字典內必須唯一，載入時由 parser 丟錯。編譯器不擋。</summary>
+    /// <summary>同一本字典裡同一個鍵定義了兩次。這是**非法 XAML**。
+    /// 2026-12-15 拿真的編譯過的 WPF App 量出來的兩種形狀（在那之前「編譯器不擋」是整句寫死的，而它只對一半）：
+    /// <list type="bullet">
+    /// <item><b>獨立的 ResourceDictionary 檔</b>（照樣編成 BAML）：編譯器 <b>0 errors</b>，
+    /// 執行期合併進來的那一刻丟 <c>XamlParseException</c> → <c>ArgumentException</c>
+    /// 「Item has already been added」。<b>這是這條規則真正在守的那一種。</b></item>
+    /// <item>寫在編譯的 XAML 檔裡（<c>&lt;Window.Resources&gt;</c> 這類）：<b>編譯器就擋下來了</b>，
+    /// <c>error MC3020</c>，根本跑不到執行期。</item>
+    /// </list></summary>
     DuplicateKey,
 
     /// <summary>鍵在專案裡找得到，但不在這個引用的作用域鏈上。

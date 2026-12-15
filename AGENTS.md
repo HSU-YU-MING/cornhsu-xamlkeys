@@ -240,9 +240,22 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
 - ⚠ **解析順序跟的是「正在看的那本字典」的方言，不是整次執行的方言**（`loserDict.Dialect`）。
   一棵樹裡可以混著 WPF、WinUI 與 Avalonia，所以不能在入口決定一次就套到底。
 - ⚠ `XamlDialect` 只有 `Wpf` 與 `WinUi` 兩個值。**Avalonia 走的是 `Wpf`**（兩者都是「最後合併的那本贏」），
-  訊息措辭靠 `ctx.AvaloniaFiles` 分開；**MAUI 也走 `Wpf`，而那個順序沒有對框架實查過**。
-  `--rules` 的 frameworks 一節把這件事明講出來，README 兩種語言也都寫了 —— 宣稱支援而沒實查過比
-  不支援糟（憲法第 3 條）。**要加 MAUI 的支援，先查它的解析順序，不是先在表上打勾。**
+  訊息措辭靠 `ctx.AvaloniaFiles` 分開；**MAUI 也走 `Wpf`，而那是 2026-12-15 對著框架原始碼查過的**
+  （`dotnet/maui` 語料釘的那個 commit，`src/Controls/src/Core/ResourceDictionary.cs`：
+  `TryGetMergedDictionaryValue` 是 `for (i = Count - 1; i >= 0; i--)`，所以最後合併的那一本贏；
+  `_innerDictionary` 排在它前面，等於「字典自己的鍵贏過它合併進來的」）。
+  `MauiResolutionOrderTests` 釘住這個**對應**：把 MAUI 改對到 `WinUi` 會紅（實際變異過，4 條裡 2 條紅 ——
+  另外 2 條本來就跟方言無關，刻意留著當分辨器）。
+  ⚠ **還沒模型化的那一層不是 MAUI 專屬的**：同一個字典既有 `Source=` 又有自己的 `MergedDictionaries` 時，
+  這支工具把 `Source` 當成 `Merged[0]`、WPF 方言反轉之後它變成**最低**優先；MAUI 的 `_mergedInstance`
+  卻排在所有 `MergedDictionaries` **之上**。要判誰對得先知道 WPF 對同一種寫法做什麼 —— 那是執行期語意，
+  這支工具沒有任何能跑真的 WPF 的東西（四件套工作清單第 4 項）。**量過才決定不做**：MAUI 家族七個語料專案、
+  3,666 個 XAML 檔裡這種寫法 0 個（3 筆是 `Source=` 配自己的鍵，那一種兩邊都是自己的鍵贏，沒有分歧）。
+  沒有語料證據說它卡住了誰 → 不加規則（憲法第 3 條），但也不假裝查過。
+  ⚠ **順序這條規則在語料裡還沒有真的判過誰輸誰贏。** 合併 ≥2 本的清單有 169 份、字典 355 本
+  （路徑解析得開 350 本，98.6%），但**沒有一份**裡面有同一個鍵定義在兩本以上。所以這次查核拿掉的是
+  一個**潛在**的錯答案，不是一個正在開火的 —— 這也是為什麼一筆 finding 都不會變。
+  別把它讀成「查了也沒用」：規則沒開火跟規則是錯的，是完全不同的兩件事。
 - ⚠ `EnumerateFiles` **完全沒有排序**（直接 `yield` 檔案系統給的順序），所以 `*.xaml` 與
   `*.axaml` 各列舉一次再 `Concat` 在這裡是無害的。**這跟另外三支不是同一個形狀** —— 它們的列舉
   自己會排序，接起來會得到兩段各自排好的清單，所以它們收的是「一組副檔名、走一趟」。
@@ -258,6 +271,42 @@ XAML 檔也讀完了**（真的指錯路徑由上面那條 `XamlFiles == 0` 接�
 ⚠ **翻譯覆蓋率測試走的是 fixture 真的印出來的句子**（`ChineseTests`），所以沒有 fixture 會踩到的
 理由不會被抓到沒翻 —— 上面那條舊句子就是這樣一直沒有中文。改或加一條不可信的理由時，
 `Zh.cs` 要自己記得補，然後兩種語言各實跑一次確認。
+
+
+## 兩條 fail 級規則說的框架事實，2026-12-15 查過了
+
+這支工具唯二會擋別人 PR 的判定是 `dangling-static` 與 `duplicate-key`，而它們**憑什麼是 fail**
+全靠兩句關於 WPF 的話。那兩句話在那之前**沒有任何東西撐著** —— 判定本身有引擎的單元測試，
+但那測的是這支工具自己的邏輯。四件套工作清單第 4 項（Fail 級的規則有沒有真值撐著）查到這裡。
+
+拿**真的編譯過的 WPF App** 量的（`dotnet new wpf` + 真的 build 真的跑，不是 `XamlReader.Parse`）：
+
+| 寫法 | 編譯 | 執行期 |
+|---|---|---|
+| `{StaticResource NoSuchKey}` | **0 errors** | `XamlParseException` → 內層 `System.Exception`「找不到名為 'NoSuchKey' 的資源」 |
+| `FindResource("NoSuchKey")` | — | `ResourceReferenceKeyNotFoundException` |
+| `TryFindResource("NoSuchKey")` | — | 回 `null`，不丟 |
+| `{DynamicResource NoSuchKey}` | 0 errors | **不丟**，退回預設值 |
+| 重複的鍵，寫在**獨立的 `ResourceDictionary` 檔**（照樣編成 `Dict.baml`） | **0 errors** | 合併進來那一刻 `XamlParseException` → `ArgumentException`「Item has already been added」 |
+| 重複的鍵，寫在**同一個編譯的 XAML 檔**裡（`<Window.Resources>`） | **`error MC3020`** | 跑不到 |
+
+兩句話都錯，而且錯法不一樣：
+
+1. ⚠ **`dangling-static` 寫的是 `ResourceReferenceKeyNotFoundException`，那是 `FindResource` 丟的，
+   不是 XAML 裡的 StaticResource。** 後果（「App 一載入就掛」）沒說錯，錯的是例外名稱 ——
+   而那正是使用者會拿去搜自己當機記錄的那個字，搜了會找不到。現在寫 `XamlParseException`。
+2. ⚠ **`duplicate-key` 寫的「編譯器不擋」只對一半。** 獨立的字典檔確實不擋（那是這條規則真正在守的
+   那一種，也是真實專案放資源的常態寫法）；寫在同一個編譯的 XAML 檔裡則是 **MC3020、建置直接失敗**。
+   目錄與兩份 README 現在都把兩種形狀分開講。
+
+⚠ **判定一條都沒改，改的全是說明。** 跟 XamlFit 坑 187、XamlA11y 坑 96 同一類：規則抓的東西是對的，
+講出來的話是錯的。`RulesTests.The_two_fail_level_rules_name_what_WPF_really_does` 釘住這兩句
+（正反都釘：`XamlParseException` 要在、`ResourceReferenceKeyNotFoundException` 不准在）。
+
+⚠ **per-finding 的那句話本來就是對的，所以 README 的凍結樣本沒有被動到。**
+`dangling-static` 的訊息寫「StaticResource throws at runtime -- on load, or for a Style setter the
+first time the property is used」（2026-11-14 那一輪就實測過了），它**沒有**點名例外。
+錯的只有 `--rules` 的目錄、SARIF 的 fullDescription 與兩份 README 的表。
 
 ## 凍結面（1.0 之後不能破）
 
@@ -289,6 +338,11 @@ dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接�
 ⚠ **一行塞多個元素的查表會被攤開成一行一個。** 補這一關的時候真的攤了幾張
 （最明顯的是對照表那一類），讀起來比原本鬆 —— 那是這一關的代價，不是誰寫錯了。
 XamlContrast 早就是這個樣子（實查：它一個一行多元素的初始化都沒有），所以攤開才叫對齊。
+⚠ **本機的 SDK 比 CI 新的時候，這一關會在本機假紅。** 2026-12-15 實測：本機 `dotnet format`（SDK 11.0.100）
+對 `RulesTests.cs` 抱怨 **15 處**，而那十五處全在 `main` 上、CI（`ci.yml` 釘 `dotnet-version: 10.0.x`）是綠的 ——
+全部是同一種形狀：`[Fact] // 註解` 後面接對齊的續行。**不要為了讓本機變綠去改那些註解**，那會在 CI 的 SDK 上
+變成反方向的漂移。判斷方法：拿 `git checkout HEAD -- <檔>` 先數一次 HEAD 的抱怨數，多出來的才是自己弄的。
+（本機只裝得到新的 SDK、repo 也沒有 `global.json`，所以 SDK 10 的答案只能靠 CI。）
 ⚠ 想把那種表留成一行的話，`.editorconfig` 裡**沒有**關得掉它的那一格（實測加了沒用）。
 要留就得整個不要這一關，而那就是回到風格繼續漂。
 
