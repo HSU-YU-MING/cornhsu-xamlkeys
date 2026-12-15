@@ -37,6 +37,7 @@ check() {
 }
 
 check schemas/screen.schema.json schemas/screen.schema.json
+check schemas/scenario.schema.json schemas/scenario.schema.json
 check "$shared/expectations.json" samples/screens/expectations.json
 
 # 要比哪幾份樣本**不寫死在這裡**，從上游的 expectations.json 自己的鍵讀出來。

@@ -1,4 +1,5 @@
 {
+  "scenarioFormatVersion": 1,
   "scenario": "preferences",
   "requiredControls": [
     "save"
@@ -6,7 +7,8 @@
   "controls": {
     "save": {
       "ellipsisAllowed": false,
-      "singleLine": true
+      "singleLine": true,
+      "textContrast": "required"
     }
   },
   "requiredRules": {
