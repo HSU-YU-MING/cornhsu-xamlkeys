@@ -118,6 +118,24 @@ public class RulesTests : IDisposable
         Assert.Contains("default warn", line, StringComparison.Ordinal);
     }
 
+    [Fact] // 2026-12-15 拿真的編譯過的 WPF App 量出來的，兩句話都改過（四件套工作清單第 4 項）。
+           // 這兩條是這支工具唯二會擋別人 PR 的判定，而它們憑什麼是 fail 全靠這兩句框架事實。
+           // 在那之前：dangling-static 寫著 ResourceReferenceKeyNotFoundException（那其實是
+           // FindResource 丟的，StaticResource 丟的是 XamlParseException）；duplicate-key 寫著
+           // 「編譯器不擋」（獨立的字典檔確實不擋，但寫在同一個編譯的 XAML 檔裡擋得死死的：MC3020）。
+    public void The_two_fail_level_rules_name_what_WPF_really_does()
+    {
+        var text = Run("--rules").Out;
+
+        // StaticResource 找不到鍵：編譯 0 errors，載入時 XamlParseException（內層「找不到名為 'K' 的資源」）
+        Assert.Contains("XamlParseException", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("ResourceReferenceKeyNotFoundException", text, StringComparison.Ordinal);
+
+        // 重複的鍵：兩種形狀的結果不一樣，所以不能只說一句「編譯器不擋」
+        Assert.Contains("MC3020", text, StringComparison.Ordinal);
+        Assert.Contains("in its own file", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_trust_gate_shows_the_configured_coverage_floor()
     {

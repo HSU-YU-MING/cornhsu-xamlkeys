@@ -26,7 +26,7 @@ xamlkeys path/to/your/wpf/project
 | 種類 | 分級 | 意思 |
 |---|---|---|
 | `dangling-static` | **fail** | `{StaticResource K}`（或 WinUI／UWP 的 `{ThemeResource K}`）但沒有人定義 `K`。ThemeResource 找不到跟 StaticResource 一樣是 XAML 剖析例外。執行期丟例外——載入時，或寫在 Style 的 Setter 裡時要等那個屬性第一次被用到（`FocusVisualStyle` 的 Setter 要等鍵盤焦點，所以視窗能正常開、之後才當掉）。 |
-| `duplicate-key` | **fail** | 同一本字典裡同一個 `x:Key` 兩次。載入時 parser 丟錯，編譯器不擋。 |
+| `duplicate-key` | **fail** | 同一本字典裡同一個 `x:Key` 兩次。**獨立的字典檔**編得過、載入時才丟錯；寫在**同一個**編譯的 XAML 檔裡則由標記編譯器擋下（`MC3020`）。兩種形狀 2026-12-15 拿真的編譯過的 WPF App 量過。 |
 | `dangling-dynamic` | warn | `{DynamicResource K}`（或程式碼裡的查找）找不到。默默退回預設值。 |
 | `out-of-scope` | warn | `K` 在專案裡存在，但不在這個引用看得到的地方。 |
 | `shadowed` | warn | 合併順序讓這份定義永遠輪不到，而且贏家的內容**不一樣**。 |

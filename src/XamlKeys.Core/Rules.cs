@@ -34,11 +34,11 @@ public static class Rules
     public static string Consequence(FindingKind k, Lang lang) => k switch
     {
         FindingKind.DanglingStatic => lang.T(
-            "the app throws at load: WPF raises ResourceReferenceKeyNotFoundException",
-            "App 一載入就丟例外：WPF 會丟 ResourceReferenceKeyNotFoundException"),
+            "the app throws XamlParseException at load; the compiler does not catch it",
+            "App 一載入就丟 XamlParseException；編譯器不會擋"),
         FindingKind.DuplicateKey => lang.T(
-            "illegal XAML: the parser throws when the dictionary loads. The compiler does not catch it",
-            "不合法的 XAML：字典一載入，剖析器就丟例外。編譯器不會擋"),
+            "illegal XAML: a dictionary in its own file throws at load; inline, the compiler stops it (MC3020)",
+            "不合法的 XAML：獨立的字典檔一載入就丟例外；寫在同一個檔裡的話編譯器會擋（MC3020）"),
         FindingKind.DanglingDynamic => lang.T(
             "no throw: the property falls back to its default, so the screen is wrong but running",
             "不丟例外：那個屬性退回自己的預設值，所以畫面是錯的、但 App 跑得起來"),

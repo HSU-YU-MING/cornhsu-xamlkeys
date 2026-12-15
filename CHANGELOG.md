@@ -232,6 +232,24 @@ needs encoding, code scanning alerts move to the right file: expect the ones at 
 to open.
 
 ### Fixed
+- **兩條 fail 級規則說的 WPF 事實改對了（判定沒變，只有說明）。** 它們是這支唯二會擋別人 PR 的判定，
+  而憑什麼是 fail 全靠這兩句話 —— 2026-12-15 拿**真的編譯過的 WPF App** 量過之後兩句都要改：
+
+  1. `dangling-static` 原本說 WPF 丟 `ResourceReferenceKeyNotFoundException`。**那是 `FindResource`
+     丟的**，XAML 裡的 StaticResource 找不到鍵時丟的是 `XamlParseException`（內層「找不到名為 'K'
+     的資源」）。後果沒說錯，錯的是例外名稱 —— 而那正是使用者會拿去搜當機記錄的那個字。
+  2. `duplicate-key` 原本說「編譯器不擋」。**只對一半**：獨立的 `ResourceDictionary` 檔編得過
+     （0 errors）、載入時才丟 `ArgumentException`「Item has already been added」；寫在同一個編譯的
+     XAML 檔裡（`<Window.Resources>` 這類）則是 **`error MC3020`，建置直接失敗**。
+     前者正是這條規則真正在守的那一種，也是真實專案放資源的常態寫法。
+
+  改到的地方：`--rules` 的目錄（兩種語言）、SARIF 的 `fullDescription`、兩份 README 的規則表、
+  `docs/config-schema.md`、`FindingKind` 的 XML 註解。
+  ⚠ **每一筆 finding 自己的訊息本來就是對的**（`dangling-static` 的寫「on load, or for a Style
+  setter the first time the property is used」，2026-11-14 實測過，而且沒點名例外），所以
+  README 的凍結示範輸出一個字都沒動。
+
+### Fixed
 
 - **PR annotations and code scanning locations for more ways of writing `root`** (GitHub Action). The finding's
   path is relative to `root`, and the action puts the repository part in front of it. That part was wrong when

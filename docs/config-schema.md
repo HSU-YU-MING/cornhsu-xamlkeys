@@ -54,7 +54,7 @@
 | kind | 預設 | 為什麼 |
 |---|---|---|
 | `dangling-static` | **fail** | 執行期丟例外，App 直接掛 |
-| `duplicate-key` | **fail** | 非法 XAML，載入期 parser 丟錯，編譯器不擋 |
+| `duplicate-key` | **fail** | 非法 XAML：獨立的字典檔編得過、載入時丟錯；寫在同一個編譯的 XAML 檔裡則由編譯器擋（MC3020）|
 | `dangling-dynamic` | warn | 退回預設值，不爆但畫面會怪 |
 | `out-of-scope` | warn | 作用域是靜態近似，可能是工具看漏 |
 | `shadowed` | warn | 合併順序讓這份定義輪不到，而且贏家內容不同 |

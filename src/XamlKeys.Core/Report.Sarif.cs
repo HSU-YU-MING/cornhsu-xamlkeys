@@ -83,7 +83,7 @@ public static partial class ReportSarif
     {
         FindingKind.DanglingStatic => "A {StaticResource} reference whose key is defined nowhere; throws at runtime (on load, or for a Style setter when the property is first used).",
         FindingKind.DanglingDynamic => "A {DynamicResource}/{ThemeResource} reference whose key is defined nowhere.",
-        FindingKind.DuplicateKey => "The same x:Key is defined twice in one dictionary; the XAML parser throws at load time.",
+        FindingKind.DuplicateKey => "The same x:Key is defined twice in one dictionary. A dictionary in its own file compiles without error and throws when it loads; written inline in a compiled XAML file, the markup compiler stops it with MC3020.",
         FindingKind.OutOfScope => "The key exists in the project but not in the scope of this reference.",
         FindingKind.Shadowed => "A definition that merge order makes unreachable, with different content.",
         FindingKind.ShadowedIdentical => "A redundant but identical duplicate definition.",
