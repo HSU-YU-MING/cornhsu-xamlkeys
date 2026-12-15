@@ -700,4 +700,50 @@ public class CliContractTests : IDisposable
         Assert.Contains("are not checked for staleness", outText + err);
         Assert.DoesNotContain("no longer occur -- regenerate with --write-baseline", outText);
     }
+    /// <summary>
+    /// 畫面查找紀錄的入口：真的跑一次 CLI，兩種語言逐行比。
+    ///
+    /// ⚠ **這一條是唯一看得到「CLI 忘了把語言傳進這個入口」的**。掃原始碼與問翻譯表那兩道
+    /// （`ChineseTests`）都在行程**裡面**跑，而 0.5.0 真的發生的事就是接線沒接上 ——
+    /// 表填得再滿也沒用，`--lang zh-Hant` 被靜靜忽略、整份輸出照樣英文、exit 0。
+    ///
+    /// 形狀跟規則目錄那條一樣：**兩種語言長得一樣的行，必須全部是識別字那幾種** ——
+    /// 加一句英文而忘了中文，那一句在兩邊會一模一樣，於是這條紅。
+    /// ⚠ 不要改成「挑幾句英文確認不見了」：新加的那一句永遠不在那張清單上。
+    /// </summary>
+    [Fact]
+    public void The_screen_entry_prints_chinese_line_by_line()
+    {
+        var screens = Path.Combine(TestPaths.RepoRoot, "samples", "demo-screens");
+        string[] args =
+        [
+            TestPaths.Demo,
+            "--screen", Path.Combine(screens, "main-window-light.json"),
+            "--screen", Path.Combine(screens, "main-window-dark.json"),
+            "--expect-fingerprint", Path.Combine(screens, "expected-fingerprint.json"),
+            "--expectations", Path.Combine(screens, "expectations.json"),
+        ];
+        var (enExit, en, _) = Run(args);
+        var (zhExit, zh, _) = Run([.. args, "--lang", "zh-Hant"]);
+
+        Assert.Equal(1, enExit);          // 示範資料刻意含一筆真的查找失敗
+        Assert.Equal(enExit, zhExit);     // 語言不影響退出碼
+        // Windows 的主控台預設是 OEM 字碼頁；翻譯全對、印出去那一刻掉光的話長得跟沒翻一樣。
+        Assert.DoesNotContain("?????", zh, StringComparison.Ordinal);
+
+        static string[] Lines(string s) =>
+            s.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0).ToArray();
+
+        // 位置與代號刻意不翻（`.xaml:9 (Static)`、gap 的代號與計數），其餘每一行都該變。
+        string[] identifiersOnly =
+        [
+            "      Views/MainWindow.xaml:9 (Static)",
+            "    reported-unknown          2",
+            "    key-never-observed        9",
+        ];
+        Assert.Equal(identifiersOnly.Order(StringComparer.Ordinal).ToList(),
+                     Lines(en).Intersect(Lines(zh), StringComparer.Ordinal)
+                              .Order(StringComparer.Ordinal).ToList());
+        Assert.Equal(Lines(en).Length, Lines(zh).Length);
+    }
 }

@@ -14,7 +14,7 @@ namespace XamlKeys.Cli;
 internal static class Recorded
 {
     internal static int Run(string root, IReadOnlyList<string> screenPaths, string fingerprintPath,
-                            string expectationsPath, Config config, bool showInfo)
+                            string expectationsPath, Config config, bool showInfo, Lang lang)
     {
         List<ScreenRecording> screens;
         ScreenFingerprint expected;
@@ -73,9 +73,9 @@ internal static class Recorded
         foreach (var screen in screens)
         {
             if (screen.Fingerprint.Matches(expected)) continue;
-            Console.Error.WriteLine(
+            Console.Error.WriteLine(lang.Note(
                 $"result is not trustworthy: the fingerprint in {Report.LineStart(screen.Path)} " +
-                $"does not match {Report.LineStart(fingerprintPath)}");
+                $"does not match {Report.LineStart(fingerprintPath)}"));
             return 3;
         }
 
@@ -91,10 +91,10 @@ internal static class Recorded
         {
             var missing = list.MissingFrom(screen.Controls.Select(c => c.Id));
             if (missing.Count == 0) continue;
-            Console.Error.WriteLine(
+            Console.Error.WriteLine(lang.Note(
                 $"result is not trustworthy: {Report.LineStart(screen.Path)} is missing " +
                 $"{missing.Count} control(s) that {Report.LineStart(expectationsPath)} requires: " +
-                string.Join(", ", missing.Select(Report.OneLine)));
+                string.Join(", ", missing.Select(Report.OneLine))));
             return 3;
         }
 
@@ -107,7 +107,10 @@ internal static class Recorded
         var statics = Analyzer.Run(root, config, collectReferences: true);
         if (statics.ReferencesIncomplete(out var reason))
         {
-            Console.Error.WriteLine($"result is not trustworthy: {Report.OneLine(reason)}");
+            // 跟靜態入口最後那一行同一個寫法（Program.cs 的 untrustworthyReason）：
+            // 前綴走 T、理由本身走訊息表 —— 那些理由兩個入口共用，不要在這裡再翻一次。
+            Console.Error.WriteLine(lang.T("result is not trustworthy: ", "結果不能信：") +
+                                    lang.Message(Report.OneLine(reason)));
             return 3;
         }
 
@@ -119,38 +122,41 @@ internal static class Recorded
             .ToHashSet(StringComparer.Ordinal);
 
         var result = LookupAudit.Run(screens, statics.CollectedReferences, dangling);
-        Print(result, list, showInfo);
-        return Decide(result);
+        Print(result, list, showInfo, lang);
+        return Decide(result, lang);
     }
 
-    private static void Print(LookupResultSet r, Expectations list, bool showInfo)
+    private static void Print(LookupResultSet r, Expectations list, bool showInfo, Lang lang)
     {
         var o = Console.Out;
+        // 跟 `Report.WriteConsole` 的 `Say` 同一個形狀：**整行**（含縮排、含插進去的值）交給 `Zh`
+        // 的整行樣式比對。⚠ 縮排也算內容 —— 表裡那幾條的前導空白要跟這裡逐字一樣。
+        void Say(string line) => o.WriteLine(lang.Note(line));
 
         // ⚠ 清單裡沒有 requiredControls 的時候一定要說出來。缺那一段不是輸入錯誤
         //   （上游沒有綱要，也沒宣告它必填），但缺著就沒有任何東西在擋「匯出端少交控制項」,
         //   而那正是這個入口最容易被騙過去的地方。不說的話，使用者會以為上面那道門有在守。
         //   ⚠ 不要改成 exit 3：清單沒寫那一段的專案會每天紅，然後把這個入口關掉（憲法第 4 條）。
-        o.WriteLine(list.NamesNoRequiredControls
+        Say(list.NamesNoRequiredControls
             ? $"scenario: {Report.OneLine(list.Scenario)}  " +
               "(the list names no required controls, so nothing here checks for a short recording)"
             : $"scenario: {Report.OneLine(list.Scenario)}  " +
               $"({list.RequiredControls.Count} required control(s) present in every recording)");
-        o.WriteLine($"screens: {r.Themes.Count} theme(s) recorded " +
+        Say($"screens: {r.Themes.Count} theme(s) recorded " +
                     $"({string.Join(", ", r.Themes.Select(Report.OneLine))})");
-        o.WriteLine($"recorded lookups: {r.Decided} decided, {r.ReportedUnknown} reported unknown");
+        Say($"recorded lookups: {r.Decided} decided, {r.ReportedUnknown} reported unknown");
 
         foreach (var v in r.Violations)
         {
             // ⚠ 指的是「某一個主題的某一次查找」，不是那個鍵 —— 同一個鍵在淺色查到、深色查不到的時候，
             //   指著鍵名會讓人去改一個在淺色下完全正常的定義。
-            o.WriteLine($"  !! FAIL {Report.OneLine(v.Key)}  not found at runtime  " +
+            Say($"  !! FAIL {Report.OneLine(v.Key)}  not found at runtime  " +
                         $"[{Report.OneLine(v.Theme)}]  {Report.OneLine(v.ControlId)}");
             if (v.NoStaticReference)
-                o.WriteLine("      no static reference to this key (the name is built at runtime)");
+                Say("      no static reference to this key (the name is built at runtime)");
             else if (v.Ambiguous)
             {
-                o.WriteLine($"      {v.Candidates.Count} possible reference site(s), not narrowed down:");
+                Say($"      {v.Candidates.Count} possible reference site(s), not narrowed down:");
                 foreach (var c in v.Candidates)
                     o.WriteLine($"      - {Report.LineStart(c.File)}:{c.Line} ({c.Kind})");
             }
@@ -164,7 +170,7 @@ internal static class Recorded
         {
             o.WriteLine($"  ?? lookup-disagrees {Report.OneLine(d.Key)}  " +
                         $"[{Report.OneLine(d.Theme)}]  {Report.OneLine(d.ControlId)}");
-            o.WriteLine($"      the recording resolved it, but this tool says {Report.OneLine(d.StaticVerdict)}");
+            Say($"      the recording resolved it, but this tool says {Report.OneLine(d.StaticVerdict)}");
             foreach (var c in d.Candidates)
                 o.WriteLine($"      - {Report.LineStart(c.File)}:{c.Line} ({c.Kind})");
         }
@@ -179,7 +185,7 @@ internal static class Recorded
         var present = reasons.Where(x => r.CountOf(x.Gap) > 0).ToList();
         if (present.Count > 0)
         {
-            o.WriteLine("  not decided:");
+            Say("  not decided:");
             foreach (var (gap, label) in present)
                 o.WriteLine($"    {label,-24}  {r.CountOf(gap)}");
         }
@@ -188,16 +194,16 @@ internal static class Recorded
             foreach (var g in r.Gaps)
                 o.WriteLine($"    info {Report.OneLine(g.Where)}  [{Report.OneLine(g.Theme)}]");
 
-        o.WriteLine($"decided: {r.CoveragePercent:F1}% of the recorded lookups " +
+        Say($"decided: {r.CoveragePercent:F1}% of the recorded lookups " +
                     $"({r.Decided} of {r.Decided + r.ReportedUnknown})");
 
         // ⚠ 這個數字要一律印，連 0% 都印：低的時候代表這份報告大多靠匯出端自己說，
         //   而那正是使用者該知道的事（同 XamlFit 的 cross-checked）。
-        o.WriteLine($"cross-checked: {r.CrossCheckedPercent:F1}% of the decided lookups " +
+        Say($"cross-checked: {r.CrossCheckedPercent:F1}% of the decided lookups " +
                     $"({r.CrossChecked} of {r.Decided}) had a static reference to compare against");
     }
 
-    private static int Decide(LookupResultSet r)
+    private static int Decide(LookupResultSet r, Lang lang)
     {
         // ⚠ 順序跟靜態入口一樣：「不可信」排在「有違規」前面。
         //   一次都沒判定到的時候 violations 必然是空的 —— 綠燈放行就是謊報健康。
@@ -207,9 +213,9 @@ internal static class Recorded
         //   排在 violations 前面 —— 靜態有盲點的時候，那幾筆 FAIL 自己也可能是錯的。
         if (r.Disagreements.Count > 0)
         {
-            Console.Error.WriteLine(
+            Console.Error.WriteLine(lang.Note(
                 $"result is not trustworthy: {r.Disagreements.Count} lookup(s) that the recording resolved " +
-                "but this tool reports as dangling");
+                "but this tool reports as dangling"));
             return 3;
         }
 

@@ -201,4 +201,161 @@ public class ChineseTests
         Assert.Equal(ReportMarkdown.ToMarkdown(r, "t", 1), ReportMarkdown.ToMarkdown(r, "t", 1, Lang.En));
         Assert.Equal(ReportHtml.ToHtml(r, "t"), ReportHtml.ToHtml(r, "t", Lang.En));
     }
+    // ── 畫面查找紀錄的入口（`--screen`，`Recorded.cs`）────────────────────────
+
+    /// <summary>
+    /// 那個入口印出來的每一行散文都要翻得到。
+    ///
+    /// ⚠ **這一條看的是原始碼，不是跑出來的輸出，而那是必要的**：它的句子大半只在某個分支才印
+    /// （同名鍵有多個候選、鍵名是執行期組出來的、兩邊打架、三種 exit 3），拿示範資料跑一次只印得出
+    /// 其中九句。`CliContractTests.The_screen_entry_prints_chinese_line_by_line` 證明接線真的通了，
+    /// 這一條負責「一句都不漏」。
+    ///
+    /// ⚠ **用法／輸入錯誤（exit 2）刻意留英文**，跟 JSON／SARIF／MSBuild 同一條規矩（見 `Lang`）。
+    /// 它們本來就不走 `Say`／`lang.Note`，所以自然不在這條測試的範圍裡 —— 而 B 段會逼新增的輸出
+    /// 二選一：要嘛走 `Say`（翻譯），要嘛明寫進 `IdentifiersOnly`（看得見的決定）。
+    ///
+    /// 抽取器是從 XamlContrast 的 `ChineseTests` 搬來的（三元運算子的兩支、`+` 串起來的多段字面值、
+    /// 插值洞裡自己的引號 —— 那幾個邊界是在那邊踩出來的）。兩個 repo 之間沒有共用的測試組件，
+    /// 所以是抄一份，不是漏抽。
+    /// </summary>
+    [Fact]
+    public void Every_line_the_screen_entry_prints_has_chinese()
+    {
+        var source = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "src", "XamlKeys.Cli", "Recorded.cs"));
+        Assert.DoesNotContain("\"\"\"", source, StringComparison.Ordinal);   // 抽取器不處理 raw string
+
+        // A：每一句走翻譯的都要翻得到
+        var missing = new List<string>();
+        foreach (var call in Calls(source, "Say(").Concat(Calls(source, "lang.Note(")))
+            foreach (var template in Templates(call))
+                if (!Zh.TryNote(template, out _))
+                    missing.Add(template);
+        Assert.True(missing.Count == 0, "no Chinese for:\n  " + string.Join("\n  ", missing));
+        Assert.True(missing.Count == 0 && CountTemplates(source) >= 13,
+            $"only {CountTemplates(source)} translated lines were found -- did Recorded.cs stop using Say()?");
+
+        // B：刻意不翻的就這幾行，而且整行都是識別字與位置 —— 一個字的散文都沒有。
+        //    新增一行 `o.WriteLine` 這條就紅：那正是要逼出來的決定。
+        // ⚠ 候選位置那一行列**兩次**：違規與打架各印一次，而且兩段刻意是同一個寫法
+        //   （同一件事長得一樣）。寫成集合去重的話，其中一段被改掉這條也不會紅。
+        string[] identifiersOnly =
+        [
+            "      - @:@ (@)",                      // 候選的引用位置（違規那一段）
+            "      - @:@ (@)",                      // 候選的引用位置（打架那一段）
+            "      @:@ (@)",                        // 唯一那個引用位置
+            "  ?? lookup-disagrees @  [@]  @",      // 判定代號 + 主題 + 控制項 id
+            "    @  @",                             // gap 的代號與計數
+            "    info @  [@]",                      // 逐筆的 gap
+        ];
+        var printed = new List<string>();
+        foreach (var call in Calls(source, "o.WriteLine("))
+            if (Literals(call) is { Count: > 0 } parts) printed.Add(string.Concat(parts));
+        Assert.Equal(identifiersOnly.Order(StringComparer.Ordinal).ToList(),
+                     printed.Order(StringComparer.Ordinal).ToList());
+    }
+
+    private static int CountTemplates(string source) =>
+        Calls(source, "Say(").Concat(Calls(source, "lang.Note(")).SelectMany(Templates).Count();
+
+    /// <summary>原始碼裡每一次 <paramref name="name"/> 呼叫的引數原文（到配對的 `)` 為止）。</summary>
+    private static IEnumerable<string> Calls(string source, string name)
+    {
+        for (var at = source.IndexOf(name, StringComparison.Ordinal); at >= 0;
+             at = source.IndexOf(name, at + 1, StringComparison.Ordinal))
+        {
+            var i = at + name.Length;
+            var start = i;
+            var depth = 1;
+            var inString = false;
+            var escape = false;
+            for (; i < source.Length; i++)
+            {
+                var c = source[i];
+                if (escape) { escape = false; continue; }
+                if (c == '\\' && inString) { escape = true; continue; }
+                if (c == '"') { inString = !inString; continue; }
+                if (inString) continue;
+                if (c == '(') depth++;
+                else if (c == ')' && --depth == 0) break;
+            }
+            if (i < source.Length) yield return source[start..i];
+        }
+    }
+
+    /// <summary>
+    /// 一次呼叫裡要查的英文句子。一次呼叫可能有好幾句（三元運算子的兩支），而一句也可能被 `+`
+    /// 拆成好幾段字面值，所以「從頭貪婪取最長能翻的一段」把它們切開。
+    /// ⚠ 不要改成「每一段各自是一句」：拆開之後每一段都短，短句很容易誤中別的條目。
+    /// </summary>
+    private static IEnumerable<string> Templates(string argument)
+    {
+        var parts = Literals(argument);
+        for (var i = 0; i < parts.Count;)
+        {
+            var taken = 0;
+            for (var n = parts.Count - i; n >= 1; n--)
+            {
+                var candidate = string.Concat(parts.GetRange(i, n));
+                if (!Zh.TryNote(candidate, out _)) continue;
+                yield return candidate;
+                taken = n;
+                break;
+            }
+            if (taken > 0) { i += taken; continue; }
+            // ⚠ 不可能是句子的就跳過，不要報成漏翻：**沒有空白**的是識別字或路徑，
+            //   字母少於三個的是分隔符號（`", "`）。英文句子一定有空白，所以不會放過真的漏翻。
+            if (!parts[i].Contains(' ') || parts[i].Count(char.IsLetter) < 3) { i++; continue; }
+            yield return string.Concat(parts.GetRange(i, parts.Count - i));
+            yield break;
+        }
+    }
+
+    /// <summary>
+    /// 引數裡的每一段字串字面值，`{…}` 的洞換成表裡用的 `@`。
+    /// 巢狀的 `{…}` 裡面可能有自己的字串字面值（`{string.Join(", ", …)}`），所以照大括號深度跳過。
+    /// </summary>
+    private static List<string> Literals(string argument)
+    {
+        var parts = new List<string>();
+        var sb = new System.Text.StringBuilder();
+        var inString = false;
+        var braces = 0;
+        for (var i = 0; i < argument.Length; i++)
+        {
+            var c = argument[i];
+            if (!inString)
+            {
+                if (c == '"') { inString = true; braces = 0; }
+                continue;
+            }
+            if (c == '\\' && i + 1 < argument.Length)
+            {
+                sb.Append(argument[i + 1] switch { 'n' => '\n', var other => other });
+                i++;
+                continue;
+            }
+            if (c == '"' && braces == 0)
+            {
+                inString = false;
+                if (sb.Length > 0) { parts.Add(sb.ToString()); sb.Clear(); }
+                continue;
+            }
+            if (c == '{')
+            {
+                if (i + 1 < argument.Length && argument[i + 1] == '{') { sb.Append('{'); i++; continue; }
+                if (braces == 0) sb.Append('@');
+                braces++;
+                continue;
+            }
+            if (c == '}')
+            {
+                if (braces == 0 && i + 1 < argument.Length && argument[i + 1] == '}') { sb.Append('}'); i++; continue; }
+                if (braces > 0) braces--;
+                continue;
+            }
+            if (braces == 0) sb.Append(c);
+        }
+        return parts;
+    }
 }

@@ -205,6 +205,34 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   new tests take their expected verdicts from the vendored `expectations.json` rather than from a
   second hand-written copy. `scripts/verify-shared-format.sh` checks all eight files against upstream.
 
+### Fixed
+- **`--lang zh-Hant` did nothing at all on the `--screen` entry.** `Recorded.cs` had not a single
+  `L.` call, and `Zh.cs` had not one of its sentences, so asking for Chinese on the recorded-lookup
+  entry was **silently ignored**: the whole report came out in English and the run exited normally.
+  An unknown language id is `exit 2`, but a language this version really does have, quietly not
+  applying on one entry, said nothing at all — the same class of failure one step further along.
+
+  Fourteen lines now go through the table: the report body, plus the three
+  `result is not trustworthy` verdicts.
+
+  ⚠ **The `exit 2` messages stay English on purpose**: unreadable input, the recording and the list
+  not being the same scenario, and a list naming a rule this version does not have. Those are usage
+  and input errors, which follow the same rule as JSON, SARIF and MSBuild. The verdict codes, the
+  column names and the position lines are not translated either — `?? lookup-disagrees`,
+  `- file:line (kind)`, `reported-unknown  7` and `info …` are identifiers and positions with not
+  one word of prose in them.
+
+  ⚠ **Two tests, and the split between them is measured rather than assumed.** One scans the source,
+  because most of these lines print in one branch only (several candidate reference sites, a key
+  built at runtime, the two sides disagreeing, the three `exit 3` paths) — the committed sample
+  prints nine of the fourteen. The other really runs the CLI in both languages, because **what
+  actually broke was the wiring**, and nothing running inside the process can see that: with the
+  tables full and the argument reverted to `Lang.En`, the source scan still passes and only the real
+  run goes red. Verified by mutation, in both directions.
+
+  *簡單說：`--screen` 這個入口整個沒接翻譯，挑了中文等於沒挑（整份英文、照樣 exit 0）。*
+  *現在報告本體與三句「結果不能信」都有中文；用法錯誤（exit 2）與判定代號刻意留英文。*
+
 ### Changed
 - **The untrustworthy reason for a project with no resource keys no longer blames the scan root.** It
   used to read `no resource keys were found -- the scan root may be wrong`, which is misleading in the
