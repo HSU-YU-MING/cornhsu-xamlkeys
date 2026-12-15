@@ -208,14 +208,22 @@
           "minItems": 0
         },
         "requiredWidth": {
+          "description": "How wide this run of text would be with no wrapping and no trimming. Always the single-line width, even for text that wrapped.",
           "type": "number",
           "minimum": 0
         },
         "actualWidth": {
+          "description": "How wide this text can actually be seen on screen: the intersection of every ancestor's bounds, NOT the element's own width (it can overflow) and NOT the slot the layout gave it (that is the panel's width). Both exporters needed this spelled out to get it right.",
           "type": "number",
           "minimum": 0
         },
         "actualHeight": {
+          "description": "The height of the laid-out text itself, which is NOT the vertical counterpart of actualWidth: it is the element's own height, so lineCount x line height equals it by identity. For the vertical counterpart see availableHeight.",
+          "type": "number",
+          "minimum": 0
+        },
+        "availableHeight": {
+          "description": "Optional, added in 1.5. How tall this text can actually be seen: the vertical intersection of every ancestor's bounds, the counterpart of actualWidth. Omitted when the exporter cannot establish it; a consumer that needs it and does not find it must say so rather than fall back to actualHeight.",
           "type": "number",
           "minimum": 0
         },
@@ -223,7 +231,10 @@
           "type": "integer",
           "minimum": 0
         },
-        "clipped": { "type": "boolean" }
+        "clipped": {
+          "description": "Observed, not inferred: the glyphs that were drawn are not the whole string. Text that overflows its box without being cut is NOT clipped, and still needs reporting.",
+          "type": "boolean"
+        }
       },
       "required": [
         "text",
@@ -704,7 +715,8 @@
           "pattern": "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$"
         },
         "ellipsisAllowed": false,
-        "singleLine": false
+        "singleLine": false,
+        "textContrast": false
       },
       "required": [
         "id"

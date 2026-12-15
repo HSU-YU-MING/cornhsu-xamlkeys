@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/HSU-YU-MING/cornhsu-xaml-audit/schemas/scenario.schema.json",
+  "title": "Scenario list",
+  "description": "The policy half of the shared screen data. Screen data reports what was observed; this file declares what is required of a scenario and which exemptions a reviewer has approved. It lives in version control and changing it goes through pull-request review, which is the whole enforcement mechanism: an exporter must never be able to declare its own exemptions, or the thing being measured decides whether it passes. Validating a file against this schema is NOT sufficient, because the hand-written validators implement no additionalProperties and no patternProperties: the keys of controls and samples are arbitrary, so their shapes and the rejection of unknown keys are checked in code (scripts/scenario.mjs).",
+  "type": "object",
+  "properties": {
+    "scenarioFormatVersion": {
+      "description": "Required from the first version, deliberately. An optional version field is one no consumer can rely on, and a consumer that cannot recognise the version misreads the file rather than refusing it.",
+      "const": 1
+    },
+    "scenario": {
+      "description": "Matches combination.scenario in the screen data. A screen whose scenario does not match this list is a usage error, not a failure.",
+      "type": "string",
+      "pattern": "^[^\\r\\n]+$",
+      "minLength": 1
+    },
+    "requiredControls": {
+      "description": "Control ids that every recording of this scenario must carry. This is the only thing standing between a short recording and a green run: fingerprints hash the commit, the exporter and the inputs, so they say nothing about how many controls were handed over, and a shorter recording makes the coverage figure go UP (measured: dropping one control took coverage from 50.0% to 66.7%). The ids are the controls' x:Name; a control with no x:Name gets a positional fallback id that drifts with unrelated edits, so a scenario list must not name one.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/controlId" },
+      "minItems": 0
+    },
+    "controls": { "type": "object" },
+    "requiredRules": {
+      "description": "Per tool, the rules this scenario must have a verdict for. A tool that does not know a rule named here exits 2; a tool must NOT refuse the whole file over another tool's rules, or one table could never be shared by four tools.",
+      "type": "object",
+      "properties": {
+        "XamlContrast": { "$ref": "#/$defs/ruleList" },
+        "XamlKeys": { "$ref": "#/$defs/ruleList" },
+        "XamlFit": { "$ref": "#/$defs/ruleList" },
+        "XamlA11y": { "$ref": "#/$defs/ruleList" }
+      }
+    },
+    "samples": {
+      "description": "This repository's own expectation table for its sample recordings, not something the four consumers read. It lives in the same file because the drift gates copy that file byte for byte, so a new sample is named in every consumer before anyone re-copies the table.",
+      "type": "object"
+    },
+    "policy": false
+  },
+  "required": ["scenarioFormatVersion", "scenario", "requiredControls"],
+  "$defs": {
+    "controlId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
+    },
+    "ruleList": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+      },
+      "minItems": 1
+    },
+    "controlPolicy": {
+      "description": "What a reviewer has approved for one control. Every field is optional and every default is the strict answer, so omitting the file, the control, or a field never opens a gate.",
+      "type": "object",
+      "properties": {
+        "ellipsisAllowed": {
+          "description": "XamlFit: this control may trim its text with an ellipsis. Default false.",
+          "type": "boolean"
+        },
+        "singleLine": {
+          "description": "XamlFit: this control's text must stay on one line. Default false.",
+          "type": "boolean"
+        },
+        "textContrast": {
+          "description": "XamlContrast: which contrast requirement this control's text is under. Default, and the value when the field is absent, is 'required'. The measured entry reads pixels and a control id, so unlike the static entry it cannot tell an icon glyph from text, cannot see a disabled-state trigger, and cannot see a suppression comment -- the exemptions the static entry honours have no way to be expressed. Measured on two real apps: 37 and 20 pairs per project are exempt today through disabled-state triggers alone, and through the measured entry every one of those would be a hard fail. The reasons are kept apart rather than collapsed into one 'exempt' because the action is the same but the credibility is not: 'logotype' on a brand wordmark is believable where 'decorative' on a button label is not, and pull-request review is the only thing enforcing this.",
+          "enum": ["required", "non-text", "exempt-inactive", "exempt-decorative", "exempt-logotype"]
+        },
+        "policy": false,
+        "contrast": false,
+        "exempt": false
+      }
+    }
+  }
+}
