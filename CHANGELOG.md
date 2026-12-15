@@ -29,6 +29,16 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   scenario list's own schema, `scenarioFormatVersion` 1). Upstream left that gap open on purpose;
   closing it meant editing all four scripts in the same change as copying the schema, which is this
   one. Proven by mutation: corrupting the local copy makes the gate report exactly one DRIFT.
+- **The untrustworthy reason for a project with no resource keys no longer blames the scan root.** It
+  used to read `no resource keys were found -- the scan root may be wrong`, which is misleading in the
+  one case it fires: the tool found XAML files and read them. A genuinely wrong path is caught by the
+  reason above it (`no XAML files were found`). It now says how many files it scanned and gives both
+  real possibilities — this project defines no keys, or the scan root points at a folder that has views
+  but not the dictionaries that define their keys. Those lead to different next steps.
+
+  The old sentence had no Chinese translation, because the translation-coverage tests walk the
+  sentences the fixtures actually print and nothing produced this one. Both languages are now verified
+  by a real run.
 
 ### Added
 - **`--rules` now says which frameworks it reads, and how they differ.** This is the one tool in the
@@ -119,7 +129,6 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   no findings. `--screen` rejects it (no XAML paths to filter there).
 
   10 unit tests on `AnalysisResult.KeepOnly` and 4 CLI contract tests.
-
 - **`--lang en|zh-Hant`: Traditional Chinese for the console, the Markdown summary and the HTML report.**
   Same flag, same two ids and the same three outputs as XamlA11y -- the four tools are meant to stand in
   the same place, so this is not a new idea, it is the one that was missing here.
@@ -167,7 +176,6 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
   *簡單說：多一個 `--lang zh-Hant`，主控台、Markdown 與 HTML 可以講中文；JSON／SARIF／MSBuild 不變，
   因為那是給程式讀的。漏翻會讓測試紅。Windows 的主控台還要自己設 UTF-8，不然中文整片變問號。*
-
 - **A second entry that reads what the running app actually looked up.** `--screen <path>`
   (repeatable, one file per theme) with `--expect-fingerprint <path>` and `--expectations <path>`
   reads the shared screen format's
@@ -188,7 +196,6 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   (`--json`, `--sarif`, `--html`, `--md`, `--msbuild`, `--baseline`, `--write-baseline`, `--stale`)
   are a usage error with `--screen` rather than being silently ignored. A fingerprint that does not
   match, or a run that decided nothing at all, is exit 3.
-
 - **`--expectations <path>`: the version-controlled scenario list, and it is required with `--screen`.**
   Reads `scenario`, `requiredControls` and `requiredRules.XamlKeys` from the shared format
   (upstream sample: `samples/screens/expectations.json`).
@@ -214,14 +221,11 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
     projects whose list omits the field is a gate that gets switched off.
 
   Only the console output changed (one new first line), gated by `scripts/verify-screen-sample.ps1`.
-
 - `Analyzer.Run` takes an optional `collectReferences`; with it, `AnalysisResult.CollectedReferences`
   holds every reference. Off by default — on a large project that is tens of thousands of entries.
-
 - Both READMEs document the new entry with a real pasted run, gated by
   `scripts/verify-screen-sample.ps1` (with `-Update`) so it cannot go stale, and
   `samples/demo-screens/` holds the two theme recordings it uses.
-
 - `samples/shared-screens/` now vendors XamlAudit's own regression samples byte for byte, and the
   new tests take their expected verdicts from the vendored `expectations.json` rather than from a
   second hand-written copy. `scripts/verify-shared-format.sh` checks all eight files against upstream.
@@ -253,18 +257,6 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
   *簡單說：`--screen` 這個入口整個沒接翻譯，挑了中文等於沒挑（整份英文、照樣 exit 0）。*
   *現在報告本體與三句「結果不能信」都有中文；用法錯誤（exit 2）與判定代號刻意留英文。*
-
-### Changed
-- **The untrustworthy reason for a project with no resource keys no longer blames the scan root.** It
-  used to read `no resource keys were found -- the scan root may be wrong`, which is misleading in the
-  one case it fires: the tool found XAML files and read them. A genuinely wrong path is caught by the
-  reason above it (`no XAML files were found`). It now says how many files it scanned and gives both
-  real possibilities — this project defines no keys, or the scan root points at a folder that has views
-  but not the dictionaries that define their keys. Those lead to different next steps.
-
-  The old sentence had no Chinese translation, because the translation-coverage tests walk the
-  sentences the fixtures actually print and nothing produced this one. Both languages are now verified
-  by a real run.
 
 ### Unchanged
 
