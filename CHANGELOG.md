@@ -7,6 +7,21 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
+## [Unreleased]
+
+### Fixed
+- **根元素帶前綴的檔不再被當成別的框架**（`XamlScanner`）。
+  `<local:HomeBasePage xmlns="http://xamarin.com/schemas/2014/forms" xmlns:local="clr-namespace:Demo">`
+  的根元素住在 `clr-namespace:` 那個命名空間裡，所以舊版只比根元素自己的命名空間時，
+  這個檔不算 Xamarin.Forms 也不算 Avalonia。後果有兩個：Xamarin.Forms 框架自備的六個裝置樣式
+  （`TitleStyle` 等）會被報成懸空（**假紅燈**），而 Avalonia 的 shadowed 說明會寫成 WPF 的解析順序
+  （判定不變，只有措辭）。現在**宣告的預設命名空間**也會被讀。
+  ⚠ 升級之後 **finding 可能會少**：如果你的 Xamarin.Forms 專案每一個 XAML 的根元素都帶前綴，
+  那些裝置樣式的 `dangling-dynamic` 會消失 —— 它們本來就是假的。
+  109 個公開專案（21,506 個 XAML／AXAML）裡這個形狀有 337 個檔，但受影響的 18 個專案
+  新舊版跑出來的報告逐位元組相同（那些專案都有至少一個根元素沒帶前綴的檔，
+  而 `IsXamarinFormsDeviceStyle` 有專案層級的退路）。
+
 ## [0.5.0] - 2026-12-15
 
 ### Changed

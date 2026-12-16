@@ -269,6 +269,25 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
   自己會排序，接起來會得到兩段各自排好的清單，所以它們收的是「一組副檔名、走一趟」。
   對齊四件套的時候不要把那邊的寫法硬搬過來、也不要把這邊的無排序當成那邊可以照抄。
   （輸出的順序由 `result.Findings.Sort(CompareFindings)` 在最後統一決定，所以列舉順序不會漏到報告上。）
+- ⚠ **「這個檔屬於哪個框架」要看宣告的預設命名空間，不是根元素自己的**（2026-12-16 修，`RootedIn`）。
+  `<local:HomeBasePage xmlns="http://xamarin.com/schemas/2014/forms" xmlns:local="clr-namespace:Demo">`
+  的根元素住在 `clr-namespace:` 裡，所以只比 `root.Name.NamespaceName` 的話
+  `XamarinFormsFiles`／`AvaloniaFiles` 都收不到它 → `IsXamarinFormsDeviceStyle` 把框架自備的六個
+  裝置樣式報成懸空（**假紅燈**），Shadowed 的說明也會把 Avalonia 的解析順序寫成 WPF 的。
+  **兩個都要看**：沒有預設命名空間、框架靠前綴綁上去的檔（`<fw:Window xmlns:fw="…avaloniaui">`）
+  只讀預設命名空間就會反過來漏掉。`DeclaredDefaultNamespaceTests` 兩個方向都變異過
+  （退回舊寫法紅 3 條、簡化成只讀預設命名空間紅 2 條）。
+  ⚠ **語料上這個洞一次都沒開火**：109 個專案 21,506 個檔裡有 **337 個**是這個形狀
+  （Avalonia 318、Xamarin.Forms 19），但 19 個 Xamarin 檔**沒有一個**引用那六個鍵，
+  而且「整個專案一個沒前綴的都沒有」的專案是 **0 個** —— `IsXamarinFormsDeviceStyle` 的
+  **專案層級退路**（同專案有一個檔判對就跟著算）到處都救得到。
+  受影響的 18 個專案新舊版各跑一次，18 份報告**逐位元組相同**。
+  所以這是修形狀、不是修現況；`One_plain_root_in_the_project_rescues_the_prefixed_ones` 就是
+  凍那條退路本身的。
+  ⚠ **第一版的測試是假綠燈**：只讓 `Page.xaml` 帶前綴，`App.xaml` 判對了就把它一起救回來，
+  打壞修改之後 7 條裡只紅 2 條才發現 —— 要讓那條端對端測試真的踩到洞，**整個專案的根元素都得帶前綴**。
+  （同一個形狀 XamlContrast #91、XamlFit #57、XamlA11y `793ccc4` 都修過，但那三支改的是方言判定、
+  有 `ForeignDialects` 那張表；這裡是兩個檔案集合，**不是同一份 diff**，不要照抄。）
 
 ## 不可信的理由要講得出下一步
 
