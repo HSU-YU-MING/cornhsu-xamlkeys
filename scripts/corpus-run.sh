@@ -27,6 +27,9 @@ mkdir -p "$CLONES" "$OUT"
 tail -n +2 "$TSV" | tr -d '\r' | while IFS=$'\t' read -r name repo commit _; do
   if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
   dir="$CLONES/$name"
+  # 先清掉上一輪的產出。clone 失敗時下面會 continue，舊的 .json／.exit 留著的話
+  # corpus-compare 會把上一輪的值當成這一輪量到的，然後印「沒有差異」—— 假綠燈。
+  rm -f "$OUT/$name.json" "$OUT/$name.txt" "$OUT/$name.exit"
   if [ "$(git -C "$dir" rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
     rm -rf "$dir"
     git init -q "$dir"
@@ -42,7 +45,10 @@ tail -n +2 "$TSV" | tr -d '\r' | while IFS=$'\t' read -r name repo commit _; do
       continue
     fi
   fi
-  # 退出碼 1／2 是「有 finding」，不是失敗 —— 照存，比對交給 corpus-compare
-  "$XK" "$dir" --json "$OUT/$name.json" > "$OUT/$name.txt" 2>&1 || true
-  echo "$name done"
+  # 退出碼 1／2／3 是判定結果，不是腳本失敗 —— 照存，比對交給 corpus-compare。
+  # ⚠ 退出碼本身也在凍結範圍內（RELEASING.md「外部專案比對」），所以要另外寫成檔案：
+  #   報告 JSON 裡沒有它，而 --min-coverage 那道門只看得到它。
+  if "$XK" "$dir" --json "$OUT/$name.json" > "$OUT/$name.txt" 2>&1; then rc=0; else rc=$?; fi
+  printf '%s\n' "$rc" > "$OUT/$name.exit"
+  echo "$name done (exit $rc)"
 done

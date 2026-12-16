@@ -137,6 +137,14 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
   方言、應用程式或函式庫、code-behind 位置**全部**要跟著改 —— 只改一半，Windows-universal-samples 的 391 筆 external 會變成 314 筆假懸空。
 - **外部專案比對用 `docs/corpus.tsv` ＋ `scripts/corpus-run.sh` ＋ `scripts/corpus-compare.mjs`**，不要再手抓。
   改了要讀的副檔名，`corpus-run.sh` 的 PATTERNS 要加，tsv 的計數要整批重算（第十四輪踩過：早期 clone 少抓檔）。
+  ⚠ **語料表凍的不只 finding 的筆數**：2026-12-16 起還凍 `mergeEdges`、`mergeEdgesResolved` 與**退出碼**。
+  原因是量出來的 —— 一條規則讓工具多看懂一種 `Source=` 的寫法時，邊與解析到的數一起變多，
+  「解析不到的」那個差沒動，所以 **finding 的筆數、種類與 gate 數可以一筆都不變，coverage 卻從 0 跳到 50**
+  （同一棵樹只多一本解析得到的字典，實際量過：findings 兩邊都是 1 筆 `external`、gated 都是 0）。
+  而 coverage 是 exit 3 那道門的輸入 —— 那是「門動了、語料表說沒事」。
+  凍兩個整數而不是 `summary.coverage`：JSON 裡那個值已捨入到小數一位，同向的移動會湊出同一個數字
+  （435/441 與 436/442 都印 98.6）。退出碼由 `corpus-run.sh` 寫成 `<名稱>.exit`，**那個檔不在算缺漏**，
+  不是「沒有差異」；fetch 失敗的專案會把上一輪的 `.json`／`.exit` 一起清掉，免得舊值被當成這一輪量到的。
 - **程式寫內容的字典**（規則 108）：只有「類別在樹裡、直接繼承 ResourceDictionary、沒從樹外組件載入 XAML」才算讀得完；而且要看作用域裡**所有**讀不到的合併，查找只回報第一個。
 - **App 不一定叫 Application**：根元素可能是自己寫的子類別（Unigram 的 `<navigation:BootStrapper>`），靠 `<Application.Resources>` 這個屬性元素認（規則 102）。
 - **ThemeResource 找不到 = 剖析例外**（規則 99，Microsoft Learn 明寫），跟 StaticResource 同一級；只有 DynamicResource 與程式查找是「默默退回」。
