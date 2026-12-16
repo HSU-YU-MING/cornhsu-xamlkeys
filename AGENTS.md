@@ -277,13 +277,26 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
   **兩個都要看**：沒有預設命名空間、框架靠前綴綁上去的檔（`<fw:Window xmlns:fw="…avaloniaui">`）
   只讀預設命名空間就會反過來漏掉。`DeclaredDefaultNamespaceTests` 兩個方向都變異過
   （退回舊寫法紅 3 條、簡化成只讀預設命名空間紅 2 條）。
-  ⚠ **語料上這個洞一次都沒開火**：109 個專案 21,506 個檔裡有 **337 個**是這個形狀
-  （Avalonia 318、Xamarin.Forms 19），但 19 個 Xamarin 檔**沒有一個**引用那六個鍵，
-  而且「整個專案一個沒前綴的都沒有」的專案是 **0 個** —— `IsXamarinFormsDeviceStyle` 的
-  **專案層級退路**（同專案有一個檔判對就跟著算）到處都救得到。
-  受影響的 18 個專案新舊版各跑一次，18 份報告**逐位元組相同**。
-  所以這是修形狀、不是修現況；`One_plain_root_in_the_project_rescues_the_prefixed_ones` 就是
-  凍那條退路本身的。
+  ⚠ **語料補了一個樣本才守得住這條（2026-12-16）。** 原本 109 個專案對它是**瞎的**：
+  21,506 個檔裡有 **337 個**是這個形狀（Avalonia 318、Xamarin.Forms 19），但 19 個 Xamarin 檔
+  **沒有一個**引用那六個鍵，而 Avalonia 那 318 個跟語料裡 127 筆 Shadowed 的**交集是空的**。
+  修正前後 109 份報告（連人讀的 `.txt`）**逐位元組相同** —— 全量證實過，不是推論。
+  **補的是 `secondopinion`（felipetozato/SecondOpinion）**：`LoginPage.xaml` 的根元素是
+  `<ui:ContentPageBase xmlns="…forms">`，而 `SecondOpinion/` 這層**沒有任何 `.csproj`**
+  （只有 Droid／iOS 兩個），所以 `ProjectDirOf` 回 null、`_xfProjects` 是空的、
+  **專案層級退路救不到**。修正前它報 2 筆假的 `dangling-dynamic`（`TitleStyle`、`SubtitleStyle`），
+  修正後 0 筆（`frameworkProvided` 0 → 2）。
+  ⚠ 實證過它真的擋得住：拿修正前的版本跑 110 列的表 → **exit 1、`secondopinion: findings 0 -> 2`**
+  （同一個版本跑 109 列的舊表是 exit 0 —— 這就是補之前跟補之後的差別）。
+  ⚠ **這個形狀很稀有，而稀有的原因就是那條退路**：照這個條件在 GitHub 上撈、實際 clone 跑過
+  **19 個**根元素帶前綴又引用 device style 的公開專案，**只有這 1 個**新舊版不同；
+  其餘 18 個的專案目錄裡都有一個沒前綴的 Xamarin 檔，退路就把它們救回來了。
+  `One_plain_root_in_the_project_rescues_the_prefixed_ones` 凍的就是那條退路。
+  ⚠ **Avalonia 那一半還是沒有語料樣本。** 它只改 Shadowed 那筆發現的措辭
+  （`"Avalonia resolves to the last merged dictionary"` 對 `"WPF …"`），要有樣本就得找到
+  「根元素帶前綴的 Avalonia 檔**又正好是**某個鍵被蓋掉的那一邊」。撈了 300 個含 `x:Key` 的
+  `.axaml`，符合根元素形狀的只有 4 個、每個只定義 1～2 個鍵，實際跑**都沒有差異**。
+  擋著這一半的只有單元測試。
   ⚠ **第一版的測試是假綠燈**：只讓 `Page.xaml` 帶前綴，`App.xaml` 判對了就把它一起救回來，
   打壞修改之後 7 條裡只紅 2 條才發現 —— 要讓那條端對端測試真的踩到洞，**整個專案的根元素都得帶前綴**。
   （同一個形狀 XamlContrast #91、XamlFit #57、XamlA11y `793ccc4` 都修過，但那三支改的是方言判定、

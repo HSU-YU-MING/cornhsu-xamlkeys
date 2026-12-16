@@ -320,7 +320,7 @@ xamlkeys --rules      # 框架那一節就在裡面，跟「它找什麼」放�
 
 ## 已知盲區
 
-每一條都是拿公開專案實跑找出來的 —— 目前 109 個（WPF、WinUI、UWP、Uno、Avalonia、.NET MAUI、Xamarin.Forms，約 19,600 個 XAML 檔；
+每一條都是拿公開專案實跑找出來的 —— 目前 110 個（WPF、WinUI、UWP、Uno、Avalonia、.NET MAUI、Xamarin.Forms，約 19,700 個 XAML 檔；
 釘死 commit 的清單在 [docs/corpus.tsv](docs/corpus.tsv)），完整歸因見 [docs/實查歸因-2026-11-14.md](docs/實查歸因-2026-11-14.md)。
 
 | 盲區 | 後果 | 工具怎麼處理 |
