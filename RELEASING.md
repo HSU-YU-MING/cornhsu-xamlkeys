@@ -65,8 +65,10 @@ gate 的筆數尤其要盯：每一筆都人工驗證過是真的，**新出現�
 算法變了不會動到任何一欄。
 
 退出碼也要凍：`--min-coverage` 的預設門檻（80）或判定的嚴重度分級改了的時候，上面那些數字
-一個都不會動，而那道門才是使用者真正會踩到的東西。退出碼由 `corpus-run.sh` 寫成 `<名稱>.exit`，
-**那個檔不在就當成缺漏**（`missing`），不是「沒有差異」。
+一個都不會動，而那道門才是使用者真正會踩到的東西。退出碼**在報告裡**（`exitCode`），
+**欄位不在就當成缺漏**（`missing`），不是「沒有差異」—— 那代表報告是舊版產的，要重跑。
+⚠ 以前它是 `corpus-run.sh` 另外寫的一個 `.exit` 檔，那樣有個假綠燈的洞：這一輪跑掛掉時
+舊的 `.exit` 會留在原地，比對照樣拿它來比。現在跑掛了就沒有報告，比對會說 `no output`。
 
 有三筆已知的真 finding 要盯住有沒有消失：wpfui 的 `TreeViewItemFocusVisual`、WPF-Samples 的
 `CustomNavWindowStyle` 與 `NavButtonFocusVisualStyle`。它們不見了，多半不是對方修好了

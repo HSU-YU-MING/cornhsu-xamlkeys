@@ -158,7 +158,7 @@ public class ChineseTests
         Report.WriteMsBuild(msbuild, r);
 
         foreach (var (what, text) in ((string, string)[])
-                 [("json", Report.ToJson(r, "0.0.0-test")),
+                 [("json", Report.ToJson(r, "0.0.0-test", 0)),
                   ("sarif", ReportSarif.ToSarif(r, "0.0.0-test")),
                   ("msbuild", msbuild.ToString())])
             foreach (var c in text)
