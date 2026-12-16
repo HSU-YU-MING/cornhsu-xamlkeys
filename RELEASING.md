@@ -38,7 +38,7 @@ git push origin v0.1.0
 那幾類缺陷。`verify-baselines.ps1` 守不到它們。
 
 語料清單在 `docs/corpus.tsv`：每個公開專案一列，**釘死 commit**，並記著上一次的 XAML 檔數、finding 總數、
-gate（fail 級）筆數。兩支腳本照它跑：
+gate（fail 級）筆數、合併邊的總數與解析得到的數，以及 CLI 的退出碼。兩支腳本照它跑：
 
 ```bash
 dotnet build -c Release
@@ -51,6 +51,22 @@ node scripts/corpus-compare.mjs "$WORK/new" "$WORK/old"
 **每一筆差異都要能解釋**：規則改了該消失的消失、該出現的出現，其他專案一筆都不該動。
 確認之後把 `corpus.tsv` 的計數更新成新值，跟改規則的 commit 放在一起。
 gate 的筆數尤其要盯：每一筆都人工驗證過是真的，**新出現的 gate 一定要逐筆查證**才能進 tsv。
+
+⚠ **後面那三欄（`mergeEdges`、`mergeEdgesResolved`、`exit`）是 2026-12-16 補的，補的是一個真的洞。**
+只凍前面三個數字的時候，有一整類改動完全量不出來：一條規則讓工具多看懂一種 `Source=` 的寫法時，
+邊與解析得到的數會一起變多，而「解析不到的」那個差沒動 —— 所以 finding 的筆數、種類與 gate 數
+可以**一筆都不變**，覆蓋率卻從 0 跳到 50。2026-12-16 拿同一棵樹實際量過（差別只是多一本解析得到的
+字典）：findings 兩邊都是 1 筆 `external`、gated 都是 0、coverage 0 → 50，舊的三個數字一模一樣。
+而 coverage 是 exit 3 那道門的輸入，所以那是「門動了、語料表說沒事」。
+
+凍的是那兩個整數而不是 `summary.coverage`：JSON 裡那個值已經捨入到小數一位，同向的移動會湊出
+同一個數字（435/441 與 436/442 都印 98.6）。兩個整數凍住，coverage 自己就跟著凍住，而且看得出來
+是哪一邊動的。`corpus-compare.mjs` 另外拿這兩個整數重算一次 coverage 跟工具自己報的對 ——
+算法變了不會動到任何一欄。
+
+退出碼也要凍：`--min-coverage` 的預設門檻（80）或判定的嚴重度分級改了的時候，上面那些數字
+一個都不會動，而那道門才是使用者真正會踩到的東西。退出碼由 `corpus-run.sh` 寫成 `<名稱>.exit`，
+**那個檔不在就當成缺漏**（`missing`），不是「沒有差異」。
 
 有三筆已知的真 finding 要盯住有沒有消失：wpfui 的 `TreeViewItemFocusVisual`、WPF-Samples 的
 `CustomNavWindowStyle` 與 `NavButtonFocusVisualStyle`。它們不見了，多半不是對方修好了
