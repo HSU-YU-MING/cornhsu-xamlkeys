@@ -9,7 +9,29 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
 ## [Unreleased]
 
+### Added
+- **`exitCode` 進 JSON 報告。** 工具回給 shell 的那個數字，現在也寫在它產的報告裡。
+  以前只有 Markdown 報告拿得到它，JSON 的消費端只能自己從 `coverage` 跟 `--min-coverage`
+  重算 —— 那是閘門規則的第二份副本，而兩份副本會漂開。
+  新增欄位，`schemaVersion` 不變（消費端本來就要忽略不認得的欄位）。
+  ⚠ 報告是在**退出碼算好之後**才寫的，順序不能反過來。
+  （XamlFit 的 `budget` 報告一直都是這樣，兩支現在一致。）
+
 ### Fixed
+- **語料腳本把網路斷線講成「這個 repo 不見了」**（維護者用，套件內容沒變）。
+  `scripts/corpus-run.sh` 抓失敗時一律印
+  `fetch failed (repository gone or commit unreachable)`。⚠ 2026-12-16 有一次 **15 個專案**
+  同時這樣報，重試兩輪之後 109 個全部抓回來，**一個都沒真的消失** —— 那句話會讓人去改
+  `docs/corpus.tsv`（把「不見的」專案刪掉），而那是把實話刪掉。
+  現在先重試三次（斷線是暫時的），真的還是失敗就去問遠端：遠端答得出來就講
+  「commit 抓不到（被 force-push 或分支刪了？）」，整個答不出來就講
+  「網路，或者 repo 真的不見了 —— 動 `docs/corpus.tsv` 之前先重跑」。
+  兩個分支都拿真的遠端驗過。
+- **語料比對的退出碼改從報告讀，不再讀另外那個 `.exit` 檔**（維護者用）。
+  舊做法有個假綠燈的洞：這一輪跑掛掉時舊的 `.exit` 會留在原地，
+  `corpus-compare.mjs` 照樣拿它來比，然後印「沒有差異」。
+  現在跑掛了就沒有報告，比對會說 `no output`。報告有但沒有 `exitCode` 也當缺漏
+  （那代表報告是舊版產的）。兩種情形都變異驗過。
 - **根元素帶前綴的檔不再被當成別的框架**（`XamlScanner`）。
   `<local:HomeBasePage xmlns="http://xamarin.com/schemas/2014/forms" xmlns:local="clr-namespace:Demo">`
   的根元素住在 `clr-namespace:` 那個命名空間裡，所以舊版只比根元素自己的命名空間時，

@@ -94,7 +94,7 @@ public class HostileInputTests : IDisposable
         // JSON 序列化器本來就會轉義，改了反而讓 baseline 的比對鍵對不上。
         Put("Main.xaml", $$"""<Window {{Ns}}><Border Tag="{StaticResource A&#10;B}" /></Window>""");
 
-        var json = Report.ToJson(Analyze(), "test");
+        var json = Report.ToJson(Analyze(), "test", 0);
 
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         var key = doc.RootElement.GetProperty("findings").EnumerateArray()

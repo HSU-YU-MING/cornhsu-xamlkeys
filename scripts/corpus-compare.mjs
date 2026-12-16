@@ -56,16 +56,21 @@ const total = { xaml: [0, 0], findings: [0, 0], gated: [0, 0], edges: [0, 0], re
 
 for (const [name, , , xaml, findings, gated, edges, resolved, exitCode] of rows) {
   const p = join(outDir, `${name}.json`);
-  const e = join(outDir, `${name}.exit`);
   if (!existsSync(p)) { console.log(`${name}: no output`); missing++; continue; }
-  // 退出碼是 corpus-run.sh 另外寫的一個檔。它不在不是「沒有差異」，是這一輪根本沒量到 ——
-  // 當成缺漏，不要退回去只比前面那幾個數字然後印綠的。
-  if (!existsSync(e)) { console.log(`${name}: no exit code (${name}.exit 不在，corpus-run.sh 太舊？)`); missing++; continue; }
   const r = load(p);
+  // 退出碼在報告裡（0.5 之後的報告才有 exitCode；XamlFit 的 budget 報告一直都是這樣）。
+  // ⚠ 以前它是 corpus-run.sh 另外寫的一個 .exit 檔，那樣有一個假綠燈的洞：
+  //   這一輪跑掛掉時舊的 .exit 會留在原地，比對照樣拿它來比然後說「沒有差異」。
+  //   放進報告就沒有那個洞 —— 跑掛了就沒有報告，上面那一行會說「no output」。
+  //   欄位不在代表報告是舊版產的：那是「沒量到」，不是「沒有差異」，一樣當缺漏。
+  if (typeof r.exitCode !== 'number') {
+    console.log(`${name}: no exit code (報告裡沒有 exitCode —— 用新版重跑一次)`);
+    missing++; continue;
+  }
   const now = { xaml: r.summary.xamlFiles, findings: r.findings.length,
                 gated: r.findings.filter(f => f.severity === 'fail').length,
                 edges: r.summary.mergeEdges, resolved: r.summary.mergeEdgesResolved,
-                exit: Number(readFileSync(e, 'utf8').trim()) };
+                exit: r.exitCode };
   const was = { xaml: +xaml, findings: +findings, gated: +gated,
                 edges: +edges, resolved: +resolved, exit: +exitCode };
   for (const k of Object.keys(total)) { total[k][0] += was[k]; total[k][1] += now[k]; }

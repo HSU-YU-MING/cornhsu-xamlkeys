@@ -407,12 +407,14 @@ Report.WriteConsole(Console.Out, result, showInfo, lang);
 
 if (msbuild) Report.WriteMsBuild(Console.Out, result);
 
-if (jsonPath is not null && !TryWrite(jsonPath, Report.ToJson(result, version))) return 2;
+// 退出碼先算好（純函式，不印東西）：Markdown 的 PASS／FAIL 要跟真的退出碼一致，不能各說各話，
+// 而 JSON 報告也要帶著它 —— 以前只有 Markdown 拿得到，JSON 的消費端（語料比對）只好另外
+// 寫一個 .exit 檔，那個檔在這一輪跑掛掉時會留著上一輪的值，然後比對說「沒有差異」。
+var exit = DecideExit(result, writeBaselinePath is not null);
+
+if (jsonPath is not null && !TryWrite(jsonPath, Report.ToJson(result, version, exit))) return 2;
 if (sarifPath is not null && !TryWrite(sarifPath, ReportSarif.ToSarif(result, version))) return 2;
 if (htmlPath is not null && !TryWrite(htmlPath, ReportHtml.ToHtml(result, version, lang))) return 2;
-
-// 退出碼先算好（純函式，不印東西）：Markdown 的 PASS／FAIL 要跟真的退出碼一致，不能各說各話
-var exit = DecideExit(result, writeBaselinePath is not null);
 if (mdPath is not null && !TryWrite(mdPath, ReportMarkdown.ToMarkdown(result, version, exit, lang))) return 2;
 
 // 棘輪只有在會「收緊」的時候才有意義。債還掉了卻沒人去縮 baseline,

@@ -23,7 +23,7 @@ public class OutputContractTests
         Report.WriteMsBuild(msbuild, r);
         AssertAscii(msbuild.ToString(), "msbuild");
 
-        AssertAscii(Report.ToJson(r, "0.0.0-test"), "json");
+        AssertAscii(Report.ToJson(r, "0.0.0-test", 0), "json");
         AssertAscii(ReportSarif.ToSarif(r, "0.0.0-test"), "sarif");
         // Markdown 用 GitHub 的 :x: 短碼，不放 emoji（跟其他輸出同一條規矩）
         AssertAscii(ReportMarkdown.ToMarkdown(r, "0.0.0-test", 1), "markdown");
@@ -43,7 +43,7 @@ public class OutputContractTests
     {
         // CI 只消費 findings 的話,「有一本字典沒讀到」等於不存在 ——
         // 而那正是「unused 可不可信」的前提。
-        using var doc = JsonDocument.Parse(Report.ToJson(Demo(), "0.0.0-test"));
+        using var doc = JsonDocument.Parse(Report.ToJson(Demo(), "0.0.0-test", 1));
         var root = doc.RootElement;
 
         Assert.Equal(Report.SchemaVersion, root.GetProperty("schemaVersion").GetInt32());
@@ -59,7 +59,7 @@ public class OutputContractTests
     public void Json_counts_match_the_findings_array()
     {
         var r = Demo();
-        using var doc = JsonDocument.Parse(Report.ToJson(r, "0.0.0-test"));
+        using var doc = JsonDocument.Parse(Report.ToJson(r, "0.0.0-test", 0));
 
         var counts = doc.RootElement.GetProperty("summary").GetProperty("counts");
         var total = counts.EnumerateObject().Sum(p => p.Value.GetInt32());

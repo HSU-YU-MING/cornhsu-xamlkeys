@@ -15,7 +15,18 @@ public static class Report
     /// 消費端要忽略不認得的欄位。</summary>
     public const int SchemaVersion = 1;
 
-    public static string ToJson(AnalysisResult r, string toolVersion)
+    /// <param name="exitCode">
+    /// 這一次執行的退出碼。
+    ///
+    /// ⚠ **必填，不給預設值。** 退出碼也在凍結範圍內（RELEASING.md「外部專案比對」），
+    /// 而它以前只存在於行程的回傳值裡 —— 語料腳本只好另外寫一個 <c>.exit</c> 檔，
+    /// 於是多出一個假綠燈的洞：那一輪跑掛掉的時候舊的 <c>.exit</c> 會留著，
+    /// 比對照樣說「沒有差異」。報告自己帶著它就沒有那個洞 ——
+    /// 跑掛了就沒有報告，比對會說「沒有輸出」，那才是實話。
+    /// 預設值會讓呼叫端安靜地把這個洞補回來，所以不給。
+    /// （XamlFit 的 budget 報告早就是這樣，兩支現在一致。）
+    /// </param>
+    public static string ToJson(AnalysisResult r, string toolVersion, int exitCode)
     {
         var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
@@ -23,6 +34,7 @@ public static class Report
             w.WriteStartObject();
             w.WriteNumber("schemaVersion", SchemaVersion);
             w.WriteString("toolVersion", toolVersion);
+            w.WriteNumber("exitCode", exitCode);
 
             w.WriteStartObject("summary");
             w.WriteString("dialect", r.Config.Dialect == XamlDialect.Wpf ? "wpf" : "winui");

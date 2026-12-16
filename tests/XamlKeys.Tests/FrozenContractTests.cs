@@ -135,7 +135,7 @@ public class FrozenContractTests
     {
         using var doc = JsonDocument.Parse(Json());
         Assert.Equal(
-            ["schemaVersion", "toolVersion", "summary", "findings",
+            ["schemaVersion", "toolVersion", "exitCode", "summary", "findings",
              "parseErrorDetails", "invalidIgnoreDetails", "dynamicKeySiteDetails"],
             doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray());
     }
@@ -647,7 +647,7 @@ public class FrozenContractTests
 
     // ── 輔助 ───────────────────────────────────────────────────────────────
 
-    private static string Json() => Report.ToJson(Analyzer.Run(TestPaths.Demo, new Config()), "0.0.0-test");
+    private static string Json() => Report.ToJson(Analyzer.Run(TestPaths.Demo, new Config()), "0.0.0-test", 1);
 
     private static (int Exit, string Out, string Err) RunCli(params string[] args)
     {

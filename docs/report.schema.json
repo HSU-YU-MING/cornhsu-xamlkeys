@@ -4,10 +4,14 @@
   "title": "XamlKeys JSON report",
   "description": "The shape written by --json. schemaVersion only increases on a major release; new fields may be added without bumping it, so consumers must ignore fields they do not recognise.",
   "type": "object",
-  "required": ["schemaVersion", "toolVersion", "summary", "findings"],
+  "required": ["schemaVersion", "toolVersion", "exitCode", "summary", "findings"],
   "properties": {
     "schemaVersion": { "type": "integer", "const": 1 },
     "toolVersion": { "type": "string" },
+    "exitCode": {
+      "type": "integer",
+      "description": "這一次執行的退出碼（0 通過、1 有違規、2 用法或輸入錯誤、3 結果不可信）。0.5 之後的報告才有這個欄位。跑掛掉時整份報告不會產生，所以「有報告但沒有 exitCode」只會發生在舊版產的報告上。"
+    },
 
     "summary": {
       "type": "object",

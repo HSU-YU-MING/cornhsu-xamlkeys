@@ -143,8 +143,11 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
   （同一棵樹只多一本解析得到的字典，實際量過：findings 兩邊都是 1 筆 `external`、gated 都是 0）。
   而 coverage 是 exit 3 那道門的輸入 —— 那是「門動了、語料表說沒事」。
   凍兩個整數而不是 `summary.coverage`：JSON 裡那個值已捨入到小數一位，同向的移動會湊出同一個數字
-  （435/441 與 436/442 都印 98.6）。退出碼由 `corpus-run.sh` 寫成 `<名稱>.exit`，**那個檔不在算缺漏**，
-  不是「沒有差異」；fetch 失敗的專案會把上一輪的 `.json`／`.exit` 一起清掉，免得舊值被當成這一輪量到的。
+  （435/441 與 436/442 都印 98.6）。退出碼**在報告裡**（`exitCode`，0.5 之後），
+  欄位不在算缺漏、不是「沒有差異」。⚠ 以前它是 `corpus-run.sh` 另外寫的一個 `.exit` 檔，
+  那樣有個假綠燈的洞：這一輪跑掛掉時舊的 `.exit` 會留在原地，比對照樣拿它來比然後說「沒有差異」。
+  放進報告就沒有那個洞 —— 跑掛了就沒有報告，比對會說 `no output`，那才是實話。
+  （XamlFit 的 `budget` 報告一直都是這樣，兩支現在一致。）
 - **程式寫內容的字典**（規則 108）：只有「類別在樹裡、直接繼承 ResourceDictionary、沒從樹外組件載入 XAML」才算讀得完；而且要看作用域裡**所有**讀不到的合併，查找只回報第一個。
 - **App 不一定叫 Application**：根元素可能是自己寫的子類別（Unigram 的 `<navigation:BootStrapper>`），靠 `<Application.Resources>` 這個屬性元素認（規則 102）。
 - **ThemeResource 找不到 = 剖析例外**（規則 99，Microsoft Learn 明寫），跟 StaticResource 同一級；只有 DynamicResource 與程式查找是「默默退回」。
