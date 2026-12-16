@@ -127,9 +127,17 @@ public sealed partial class XamlScanner
         var ignorable = IgnorablePrefixes(root);
         if (XamlAttr(root, "Class")?.Value?.Trim() is { Length: > 0 } rootClass)
             _classOfFile[Path.GetFullPath(file)] = rootClass;
-        if (root.Name.NamespaceName == "http://xamarin.com/schemas/2014/forms")
+        // ⚠ 根元素**自己**的命名空間不一定說得出這個檔屬於哪個框架。
+        //   <local:MyTabbedPage xmlns="http://xamarin.com/schemas/2014/forms" xmlns:local="clr-namespace:…">
+        //   的根元素住在 clr-namespace: 那個命名空間裡，所以只比它的話兩道都不會中：
+        //   檔案沒被收進集合，然後 IsXamarinFormsDeviceStyle 就把框架自備的鍵報成懸空（假紅燈），
+        //   Shadowed 的說明也會把 Avalonia 的解析順序寫成 WPF 的。
+        //   **宣告的預設命名空間**才是「這個檔裡沒有前綴的元素屬於哪個框架」。
+        //   （XamlContrast #91、XamlFit #57、XamlA11y 793ccc4 修的是同一個形狀，
+        //    但那三支有 ForeignDialects 那張表、修在方言判定裡，這裡是兩個檔案集合，不是同一份 diff。）
+        if (RootedIn(root, "http://xamarin.com/schemas/2014/forms"))
             _xamarinFormsFiles.Add(Path.GetFullPath(file));
-        if (root.Name.NamespaceName == "https://github.com/avaloniaui")
+        if (RootedIn(root, "https://github.com/avaloniaui"))
             _avaloniaFiles.Add(Path.GetFullPath(file));
 
         if (root.Name.LocalName == "ResourceDictionary")
@@ -300,6 +308,13 @@ public sealed partial class XamlScanner
         "http://schemas.openxmlformats.org/markup-compatibility/2006",
         "http://schemas.microsoft.com/expression/blend/2008",
     };
+
+    /// <summary>這個檔是不是那個框架的：看根元素自己的命名空間，也看它宣告的預設命名空間。</summary>
+    /// <remarks>⚠ **兩個都要看。** 只看前者，根元素帶前綴的檔會漏（語料上 337 個，2026-12-16 實數）；
+    ///   只看後者，<c>&lt;av:Window xmlns:av="https://github.com/avaloniaui"&gt;</c> 這種沒宣告預設
+    ///   命名空間、根元素直接寫在框架命名空間裡的檔會漏。根元素沒前綴時兩者本來就相同。</remarks>
+    private static bool RootedIn(XElement root, string ns) =>
+        root.Name.NamespaceName == ns || root.GetDefaultNamespace().NamespaceName == ns;
 
     private static bool IsCustomTyped(XElement el) =>
         el.Name.NamespaceName.Length > 0
