@@ -17,7 +17,12 @@ namespace XamlKeys.Tests;
 /// 語料實數（109 個專案、21,506 個檔，2026-12-16）：**337 個檔**是這個形狀
 /// （Avalonia 318、Xamarin.Forms 19）。⚠ 當時量到的真災情是 **0** ——
 /// 19 個 Xamarin 檔沒有一個引用那六個鍵，而專案層級的退路（同專案有別的檔判對就跟著算）
-/// 到處都救得到。所以這幾條測試守的不是「現在在報錯」，是**下一條規則踩上去**。
+/// 到處都救得到；修正前後 109 份報告逐位元組相同。
+/// ⚠ **後來補了語料樣本**（同一天）：`secondopinion`（felipetozato/SecondOpinion），
+/// 它的 `SecondOpinion/` 那層沒有任何 .csproj，所以退路救不到 —— 修正前報 2 筆假的
+/// dangling-dynamic，修正後 0 筆。所以這幾條測試現在**不是唯一**守 Xamarin 那一半的東西。
+/// **Avalonia 那一半仍然只有這裡守著**（措辭差異要「根元素帶前綴的 Avalonia 檔又正好是
+/// 被蓋掉的那一邊」才看得到，撈過 300 個 .axaml 沒有符合的）。
 ///
 /// 同一個形狀 XamlContrast #91、XamlFit #57、XamlA11y 793ccc4 都修過，
 /// 但那三支是改方言判定（它們有 ForeignDialects 那張表），這裡是兩個檔案集合，不是同一份 diff。

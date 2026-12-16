@@ -18,9 +18,24 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   （判定不變，只有措辭）。現在**宣告的預設命名空間**也會被讀。
   ⚠ 升級之後 **finding 可能會少**：如果你的 Xamarin.Forms 專案每一個 XAML 的根元素都帶前綴，
   那些裝置樣式的 `dangling-dynamic` 會消失 —— 它們本來就是假的。
-  109 個公開專案（21,506 個 XAML／AXAML）裡這個形狀有 337 個檔，但受影響的 18 個專案
-  新舊版跑出來的報告逐位元組相同（那些專案都有至少一個根元素沒帶前綴的檔，
-  而 `IsXamarinFormsDeviceStyle` 有專案層級的退路）。
+  109 個公開專案（21,506 個 XAML／AXAML）裡這個形狀有 337 個檔，而修正前後**109 份報告**
+  （連人讀的輸出）**逐位元組相同** —— 全量跑過，不是抽樣：那些專案的專案目錄裡都有至少一個
+  根元素沒帶前綴的 Xamarin 檔，而 `IsXamarinFormsDeviceStyle` 有**專案層級的退路**。
+
+### Added
+- **語料補了一個真的會踩到上面那條的專案**（`docs/corpus.tsv`，109 → 110）。
+  原本的語料對那條修正是**瞎的**（見上面那段：全量逐位元組相同），所以擋著它不回歸的只有單元測試。
+  補的是 `secondopinion`（[felipetozato/SecondOpinion](https://github.com/felipetozato/SecondOpinion)）：
+  `LoginPage.xaml` 的根元素是 `<ui:ContentPageBase xmlns="…forms">`，而共用程式碼那層
+  **沒有任何 `.csproj`**（只有 Droid／iOS 兩個），所以 `ProjectDirOf` 回 null、專案層級的退路救不到。
+  修正前它報 2 筆假的 `dangling-dynamic`（`TitleStyle`、`SubtitleStyle`），修正後 0 筆。
+  ⚠ 這個樣本**實證過擋得住**：拿修正前的版本跑這張 110 列的表 → exit 1、`secondopinion: findings 0 -> 2`；
+  同一個版本跑補之前那張 109 列的表 → exit 0。
+  ⚠ 這個形狀**很稀有，而稀有的原因就是那條退路**：照條件在 GitHub 上撈、實際 clone 跑過 **19 個**
+  根元素帶前綴又引用裝置樣式的公開專案，只有這 1 個新舊版不同。
+  ⚠ **Avalonia 那一半還是沒有語料樣本**：它只改 shadowed 的措辭，要有樣本就得找到「根元素帶前綴的
+  Avalonia 檔又正好是某個鍵被蓋掉的那一邊」。撈過 300 個含 `x:Key` 的 `.axaml`，符合根元素形狀的
+  只有 4 個、每個只定義 1～2 個鍵，實跑都沒有差異。那一半仍然只有單元測試守著。
 
 ## [0.5.0] - 2026-12-15
 

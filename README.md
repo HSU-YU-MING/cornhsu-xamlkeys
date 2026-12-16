@@ -447,7 +447,7 @@ with the same shape, which is runtime semantics this tool has no way to observe.
 
 ## Known limitations
 
-Every one of these was found by running the tool over public projects — 109 of them by now (WPF, WinUI,
+Every one of these was found by running the tool over public projects — 110 of them by now (WPF, WinUI,
 UWP, Uno, Avalonia, .NET MAUI and Xamarin.Forms, about 19,600 XAML files; the list with pinned commits is
 [docs/corpus.tsv](docs/corpus.tsv)) — see [docs/實查歸因-2026-11-14.md](docs/實查歸因-2026-11-14.md).
 
