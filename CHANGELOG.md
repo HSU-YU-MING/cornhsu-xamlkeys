@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-17
 
 ### Added
 - **`exitCode` 進 JSON 報告。** 工具回給 shell 的那個數字，現在也寫在它產的報告裡。
@@ -58,6 +58,21 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   ⚠ **Avalonia 那一半還是沒有語料樣本**：它只改 shadowed 的措辭，要有樣本就得找到「根元素帶前綴的
   Avalonia 檔又正好是某個鍵被蓋掉的那一邊」。撈過 300 個含 `x:Key` 的 `.axaml`，符合根元素形狀的
   只有 4 個、每個只定義 1～2 個鍵，實跑都沒有差異。那一半仍然只有單元測試守著。
+
+### Upgrading
+- **Findings can disappear, and the ones that go were never real.** A XAML file whose root
+  element carries a prefix is now classified by its **declared default namespace**, so a
+  Xamarin.Forms project whose every root is prefixed stops having the framework's own six
+  device styles (`TitleStyle` and friends) reported as `dangling-dynamic`.
+  ⚠ Measured over 109 public projects (21,506 XAML/AXAML files): the shape occurs in **337
+  files**, and **all 109 reports are byte-for-byte identical** before and after — every one of
+  those projects has at least one unprefixed Xamarin root, and `IsXamarinFormsDeviceStyle` has
+  a project-level fallback. So the drop only shows up in a project where *every* root is
+  prefixed; we have not seen one in the wild.
+  ⚠ With a baseline, the vanished entries show up as paid off. **Do not read the drop as
+  progress — they were false alarms.**
+- **The Avalonia `shadowed` explanation stops describing WPF's resolution order** on those
+  files. The verdict does not change, only the wording.
 
 ## [0.5.0] - 2026-12-15
 
