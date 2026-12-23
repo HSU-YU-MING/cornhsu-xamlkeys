@@ -197,7 +197,7 @@ public class RulesTests : IDisposable
         Assert.Contains("dangling-static", stdout, StringComparison.Ordinal);
     }
 
-    [Fact] // ⚠ 這一節講的是這支工具唯一真正的特色：它是四件套裡唯一讀超過 WPF 的。釘住每個
+    [Fact] // ⚠ 這一節講的是這支工具讀得最廣的地方（四件套裡唯一連 Xamarin.Forms 都讀的）。釘住每個
            // 框架的解析規則，因為那是**判定的一部分**（WinUI 是反序），不是介紹文字。
            // MAUI 那幾句也釘住 —— 它的順序 2026-12-15 查過了（跟 WPF 同一條），但「同一個字典既有
            // Source= 又有 MergedDictionaries」那一層兩邊不一樣、而且語料 0 筆所以沒做。查過的事實

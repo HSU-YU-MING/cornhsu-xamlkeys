@@ -418,8 +418,8 @@ findings and a green exit.
 xamlkeys --rules      # the frameworks section is in here, next to what it looks for
 ```
 
-**This is the one tool in the set that reads more than WPF**: `WPF`, `WinUI/UWP`, `Avalonia` and
-`Xamarin.Forms`. Both `.xaml` and `.axaml` are scanned. It can read them because a resource key is
+**It reads five dialects**: `WPF`, `WinUI/UWP`, `Avalonia`, `.NET MAUI` and `Xamarin.Forms` — the only tool
+in the set that reads Xamarin.Forms (the other three now read more than WPF too, each with its own gaps). Both `.xaml` and `.axaml` are scanned. It can read them because a resource key is
 resolved by rules that are readable in the XAML itself — no rendering, no platform, no device.
 
 Where those rules differ it follows **the dialect of the dictionary it is looking at**, not of the run,

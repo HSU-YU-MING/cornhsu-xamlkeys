@@ -292,7 +292,8 @@ CI 腳本比對的就是它們），而且那幾欄是對齊的，中文是雙�
 xamlkeys --rules      # 框架那一節就在裡面，跟「它找什麼」放在一起
 ```
 
-**這是四件套裡唯一讀超過 WPF 的一支**：`WPF`、`WinUI／UWP`、`Avalonia`、`Xamarin.Forms`。
+**它讀五種方言**：`WPF`、`WinUI／UWP`、`Avalonia`、`.NET MAUI`、`Xamarin.Forms` —— 四件套裡唯一連 Xamarin.Forms 都讀的一支
+（另外三支現在也讀 WPF 以外的框架，但各有讀不到的格子）。
 `.xaml` 與 `.axaml` 都會掃。它讀得到的原因是：一個資源鍵怎麼解析，規則就寫在 XAML 裡面 ——
 不用算版面、不用開視窗、不分平台也不分裝置。
 
