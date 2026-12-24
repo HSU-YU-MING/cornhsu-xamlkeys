@@ -45,7 +45,7 @@
 | `--md` | path | 不寫 | 寫 Markdown 摘要（§2.4），隨 `--lang` |
 | `--lang` | `en`\|`zh-Hant` | `en` | 只影響主控台、Markdown、HTML 與 `--rules`。認不得是 `--lang must be one of: en, zh-Hant`，exit 2。非英文時把 `Console.OutputEncoding` 設成無 BOM 的 UTF-8（失敗就吞掉） |
 | `--msbuild` | 開關 | 關 | 在主控台報告之後再印 MSBuild 診斷（§2.6） |
-| `--config` | path | `<path>/xamlkeys.config.json`（存在才用） | 設定檔（§3）。讀不到或格式錯是 exit 2 |
+| `--config` | path | `<path>/xamlkeys.config.json`（存在才用） | 設定檔（§3）。檔案不存在、不是 JSON、欄位錯是 exit 2（訊息見 §3）；**有幾種形狀會崩潰**而不是 exit 2，列在 §3 |
 | `--baseline` | path | 無 | 套用 baseline（§4），檔案不存在是 `baseline not found: …`，exit 2 |
 | `--write-baseline` | path | 無 | 把**全部** finding（套 baseline 之前的）寫成 baseline；這一次**一律 exit 0**（不可信的 exit 3 除外，見 §1.4） |
 | `--stale` | 開關 | 關 | 列出 baseline 裡不再出現的項目。沒有 `--baseline` 是 exit 2 |
@@ -78,11 +78,12 @@
 | `--screen` 缺 `--expect-fingerprint` | `--screen needs --expect-fingerprint <path> …` |
 | `--screen` 缺 `--expectations` | `--screen needs --expectations <path> …` |
 | 同一個 `--screen` 檔給兩次（`GetFullPath` 不分大小寫比） | `--screen was given the same file twice: …` |
-| `--screen` 配 `--json`／`--sarif`／`--html`／`--md`／`--baseline`／`--write-baseline`／`--stale`／`--msbuild`／`--only` | `<flag> is not supported with --screen …` |
+| `--screen` 配 `--json`／`--sarif`／`--html`／`--md`／`--baseline`／`--write-baseline`／`--msbuild`／`--only` | `<flag> is not supported with --screen …`（程式的清單裡也有 `--stale`，但**到不了**：沒有 `--baseline` 時先撞上一列的 `--stale … needs --baseline`；有 `--baseline` 時清單裡 `--baseline` 排在前面，報的是 `--baseline is not supported with --screen`） |
 | `--only` 配 `--write-baseline` | `--only cannot be combined with --write-baseline …` |
 
 `--rules` **接受**而且會用到的：`--config`（印那份檔的判定與門檻）、`--lang`。
-`--fail-on`、`--min-coverage`、`--dialect`、`--include-tests`、`--show-info` 配 `--rules` 不拒收，
+`--fail-on`、`--min-coverage`、`--dialect`、`--include-tests`、`--show-info`、`--expect-fingerprint`、`--expectations`
+配 `--rules` 不拒收（後兩個連路徑存不存在都不看，exit 0），
 其中 `--fail-on`／`--min-coverage` 不會反映在目錄上（目錄只讀設定檔，§1.6）。
 
 `--screen` 下**接受**的：`--config`、`--lang`、`--show-info`、`--exclude`、`--include-tests`、`--dialect`、
@@ -94,7 +95,7 @@
 |---|---|---|
 | 0 | 通過 | 沒有達到 gate 的 finding；或這一次寫了 baseline |
 | 1 | 有違規 | `severity >= failOn` 而且不是 info 的 finding 至少一筆（套 baseline、`--only` 之後算） |
-| 2 | 用法、設定或輸入錯誤 | §1.2、§1.3 的所有拒收；設定檔／baseline 讀不到或格式錯；報告寫不出去 |
+| 2 | 用法、設定或輸入錯誤 | §1.2、§1.3 的所有拒收；設定檔／baseline 讀不到或格式錯（§3、§4 列的崩潰形狀除外）；報告寫不出去 |
 | 3 | 結果不可信 | `AnalysisResult.Untrustworthy`，**排在 1 前面、也排在「寫 baseline 就 exit 0」前面** |
 
 `Untrustworthy` 的判定順序（凍結面，`FrozenContractTests` 守）：
@@ -128,7 +129,10 @@ exit 3 時，最後一行在 stderr 印 `result is not trustworthy: <理由>`（
 5. `── exit codes ──`：0／1／2／3 的一行說明
 6. ignore 註解的示範與 `--msbuild` 的一句話
 
-`--config` 讀不到：`config not found: …` 或設定檔錯誤訊息，exit 2。
+`--config` 讀不到：exit 2，訊息是 `Config.Load` 包好的 `cannot read config '<路徑>': Could not find file …`，
+或 §3 的設定檔錯誤訊息。`Program.cs` 205–206 行（`--rules`）與 246–250 行（靜態入口）的 `config not found: …`
+是**死碼**：`Config.Load` 已經把 `IOException`（含 `FileNotFoundException`／`DirectoryNotFoundException`）
+包成 `ConfigException`，那兩個 catch 與 `!File.Exists` 的檢查永遠走不到。
 
 ### 1.7 主控台輸出（stdout，`Report.WriteConsole`）
 
@@ -245,6 +249,16 @@ UTF-8、縮排、無 BOM。最上層依序：
 自動撿：**`<掃描根>/xamlkeys.config.json`**（`Program.DefaultConfigIn`，只看根目錄本身）。
 JSON 允許註解與結尾逗號；根必須是物件；**不認得的屬性是錯誤**（exit 2）。
 
+訊息：檔案不存在或讀不了是 `cannot read config '<路徑>': <例外訊息>`，不是 JSON 是 `config is not valid JSON: …`，
+其餘是下表各欄的訊息。
+
+⚠ 底下這幾種形狀**不是 exit 2，是未處理例外崩潰**（2026-12-24 用 `--config` 實測；`Config.Load` 只把
+`IOException`、`JsonException` 轉成 `ConfigException`）：
+
+- `--config` 指著一個資料夾：`UnauthorizedAccessException`（Windows）
+- `severities` 的值不是字串（例如 `{"unused": 1}`）：`s.Value.GetString()` 丟 `InvalidOperationException`
+- `externalDictionaries` 的元素不是物件（例如 `[1]`），或 `assembly`／`path` 不是字串：同上
+
 | 欄位 | 型別 | 預設 | 驗證 |
 |---|---|---|---|
 | `dialect` | `"wpf"`\|`"winui"` | 偵測 | 其他字串是錯誤；明寫會設 `DialectAutoDetected = false` |
@@ -271,7 +285,11 @@ JSON 允許註解與結尾逗號；根必須是物件；**不認得的屬性是�
 ```
 
 - 比對鍵是 `kind|file|key|side`，**不含行號**；`entries` 寫出時序數排序。
-- 讀：`keyVersion` 不是 1（含缺欄位 → 當成 0）是錯誤，exit 2；`entries` 缺或不是陣列時當成空；空字串略過。
+- 讀：`keyVersion` 不是 1（含缺欄位 → 當成 0）是錯誤，exit 2；`entries` 缺或不是陣列時**默默**當成空（不報錯，
+  結果是一條都不壓 —— fail closed，但跟設定檔「型別錯就 exit 2」不一致）；空字串與 `null` 略過。
+- 檔案不存在（或是個資料夾）：`File.Exists` 先擋，`baseline not found: … (create it with --write-baseline)`，exit 2。
+- ⚠ 會**崩潰**而不是 exit 2 的形狀（2026-12-24 實測）：根不是物件（例如 `[]`，`TryGetProperty` 丟
+  `InvalidOperationException`）；`entries` 裡有非字串、非 `null` 的元素（例如 `[1]`，`GetString()` 丟同一個例外）。
 - 套用時把命中的 finding 移除，計入 `suppressed` 與 `baselineSuppressed`，並把 unused 的定義數一起扣掉。
 
 ---
