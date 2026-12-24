@@ -77,6 +77,13 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   （同 baseline 濾掉時的算法）。解析率、檔數、鍵數這些計數器照舊不縮。
 - **`--msbuild` 在 exit 3 時一行「不可信」都沒有，而且在判定退出碼之前就印**，VS 的錯誤清單是乾淨的。見上面 Upgrading。
 
+### Security
+
+- **專案檔（`.csproj`／`.vbproj`／`.projitems`）的 DTD 實體會被展開。** 讀 `<Link>` 與共用專案時用的是
+  `XDocument.Load(path)` 的預設設定 —— XAML 早就鎖了，專案檔沒有。實測 `Link="&lnk;"` 真的被解成實體的值。
+  現在跟 XAML 同一套：`DtdProcessing = Prohibit`、`XmlResolver = null`、同一個巢狀深度上限；有 DTD 或太深的
+  專案檔跳過不讀（它連進來的字典變成解析不到的合併，覆蓋率那道門看得到）。SECURITY.md 一併寫明。
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

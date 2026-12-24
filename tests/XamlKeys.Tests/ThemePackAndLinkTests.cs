@@ -208,4 +208,61 @@ public class ThemePackAndLinkTests : IDisposable
 
         Assert.Contains("Themes/Colors.xaml", r.ExternalSources);
     }
+
+    // ⚠ 專案檔也是別人 repo 裡的檔（2026-12-24 稽核）：以前用 XDocument.Load(path) 的預設設定，
+    //   內部 DTD 實體會被展開。現在跟 XAML 同一套鎖法：有 DTD 就不讀，那個 Link 不算數。
+    [Theory]
+    [InlineData("App/App.csproj")]
+    [InlineData("App/Shared.projitems")]
+    public void A_project_file_with_a_DTD_is_not_read_and_its_entities_are_not_expanded(string carrier)
+    {
+        const string dtd = "<?xml version=\"1.0\"?><!DOCTYPE Project [ <!ENTITY lnk \"Themes\\Colors.xaml\"> ]>";
+        const string item = "<Page Include=\"..\\Shared\\Colors.xaml\" Link=\"&lnk;\" />";
+        var files = new Dictionary<string, string>
+        {
+            ["App/App.xaml"] = $"""
+                <Application {Wpf}><Application.Resources><ResourceDictionary>
+                  <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Colors.xaml" /></ResourceDictionary.MergedDictionaries>
+                </ResourceDictionary></Application.Resources></Application>
+                """,
+            ["App/Main.xaml"] = Win(Wpf, """<Border Background="{StaticResource SharedBrush}" />"""),
+            ["Shared/Colors.xaml"] = $"<ResourceDictionary {Wpf}><SolidColorBrush x:Key=\"SharedBrush\" Color=\"Red\" /></ResourceDictionary>",
+        };
+        if (carrier.EndsWith(".csproj", StringComparison.Ordinal))
+            files["App/App.csproj"] = dtd + $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup><ItemGroup>{item}</ItemGroup></Project>";
+        else
+        {
+            files["App/App.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup>" +
+                                      "<Import Project=\"Shared.projitems\" Label=\"Shared\" /></Project>";
+            files["App/Shared.projitems"] = dtd + $"<Project><ItemGroup>{item}</ItemGroup></Project>";
+        }
+
+        var r = Analyze(files);
+
+        // 實體沒被展開：Link 不成立，那本字典照舊是解析不到的合併（看得到，不是安靜的）
+        Assert.Contains("Themes/Colors.xaml", r.ExternalSources);
+
+        // 前提：同一份檔不帶 DTD、Link 直接寫值的話是解得開的 —— 不然上面那條紅不起來
+        files[carrier] = files[carrier].Replace(dtd, "").Replace("&lnk;", "Themes\\Colors.xaml");
+        Assert.Empty(Analyze(files).ExternalSources);
+    }
+
+    [Fact] // 巢狀深度上限同 XAML：先量再載入，超過就當成讀不了（不崩潰、不耗掉幾十秒）。它的 Link 因此不算數
+    public void A_project_file_nested_too_deep_is_skipped_not_crashed_on()
+    {
+        var deep = string.Concat(Enumerable.Repeat("<a>", 5_000)) + string.Concat(Enumerable.Repeat("</a>", 5_000));
+        var r = Analyze(new()
+        {
+            ["App/App.csproj"] = $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup>{deep}" +
+                                 "<ItemGroup><Page Include=\"..\\Shared\\Colors.xaml\" Link=\"Themes\\Colors.xaml\" /></ItemGroup></Project>",
+            ["App/App.xaml"] = $"""
+                <Application {Wpf}><Application.Resources><ResourceDictionary>
+                  <ResourceDictionary.MergedDictionaries><ResourceDictionary Source="Themes/Colors.xaml" /></ResourceDictionary.MergedDictionaries>
+                </ResourceDictionary></Application.Resources></Application>
+                """,
+            ["Shared/Colors.xaml"] = $"<ResourceDictionary {Wpf}><SolidColorBrush x:Key=\"SharedBrush\" Color=\"Red\" /></ResourceDictionary>",
+        });
+
+        Assert.Contains("Themes/Colors.xaml", r.ExternalSources);
+    }
 }

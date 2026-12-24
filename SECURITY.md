@@ -2,12 +2,14 @@
 
 ## What this tool does, and what that means
 
-XamlKeys **reads** `.xaml`, `.axaml`, `.cs` and `.csproj` files as text and writes a report. It does
+XamlKeys **reads** `.xaml`, `.axaml`, `.cs` and project files (`.csproj`, `.vbproj`, `.projitems`,
+`Directory.Build.props`) and writes a report. It does
 not load assemblies, instantiate XAML, execute anything from the project it scans, or read
 credentials. There is no server and no daemon.
 
 **It makes no network requests at all** — not for statistics, not for updates, not for anything. The
-only files it writes are the ones you name with `--json`, `--sarif`, `--html` and `--write-baseline`.
+only files it writes are the ones you name with `--json`, `--sarif`, `--html`, `--md` and `--write-baseline`,
+and it does not create folders for them (a folder that does not exist is exit 2).
 
 That narrows the realistic threat surface to one thing: **it parses input it does not trust.**
 People run it in CI, on pull requests, on branches pushed by strangers. A crafted `.xaml` file is
@@ -30,6 +32,15 @@ boundary does not depend on it.
 
 Because DTDs are refused, entity-expansion attacks ("billion laughs") cannot start.
 `CorpusLessonTests.A_DTD_is_refused_rather_than_expanded` covers this.
+
+**Project files get the same treatment** (`.csproj`, `.vbproj`, `.projitems`, read for `<Link>` items and shared
+projects): `DtdProcessing = Prohibit`, `XmlResolver = null`, and the same nesting limit as XAML. In 0.6.0 and earlier
+they were read with `XDocument.Load(path)` and its defaults, so an internal entity in a project file **was** expanded
+(a `Link="&lnk;"` resolved to the entity's text). A project file that is refused is skipped: its links are
+not used, so the dictionaries it would have linked show up as unresolved merges (the exit-3 coverage gate sees them).
+`ThemePackAndLinkTests.A_project_file_with_a_DTD_is_not_read_and_its_entities_are_not_expanded` covers this.
+Everywhere else (the dialect, `OutputType`, `Directory.Build.props`), project files are read as plain text and
+searched; no XML parser sees them.
 
 ### Symlinks and directory junctions
 
