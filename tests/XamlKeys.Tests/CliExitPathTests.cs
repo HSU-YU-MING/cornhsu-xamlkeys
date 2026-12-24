@@ -299,6 +299,85 @@ public class CliExitPathTests : IDisposable
         Assert.DoesNotContain("found in the scanned tree", errCfg);
     }
 
+    /// <summary>
+    /// 一個 WPF 應用程式引用 WinUI 才有的框架鍵：在 WPF 方言下是 fail 級的 dangling-static。
+    /// 設定檔寫 <c>dialect: winui</c> 就會把它變成「框架提供」—— 一行設定就能把 gate 關掉。
+    /// </summary>
+    private string WpfAppUsingAWinUiKey() => Tree(new()
+    {
+        ["App.csproj"] = AppProj,
+        ["App.xaml"] = $"<Application {Ns}><Application.Resources>" +
+                       "<SolidColorBrush x:Key=\"AccentBrush\" Color=\"#0A7\" />" +
+                       "</Application.Resources></Application>",
+        ["Main.xaml"] = $"<Window {Ns}><Grid Background=\"{{StaticResource AccentBrush}}\">" +
+                        "<TextBlock Foreground=\"{StaticResource TextFillColorPrimaryBrush}\" /></Grid></Window>",
+    });
+
+    private static bool ConfigOverrides(string json)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(json));
+        return doc.RootElement.GetProperty("summary").GetProperty("configOverrides").GetBoolean();
+    }
+
+    [Theory] // docs/config-schema.md：「任何非預設值 → configOverrides: true」。以前這三個看不到
+    [InlineData("""{ "dialect": "winui" }""")]
+    [InlineData("""{ "dialect": "wpf" }""")]   // 跟偵測結果一樣也算：它把偵測關掉了
+    [InlineData("""{ "failOn": "warn" }""")]
+    [InlineData("""{ "themeFiles": { "dark": ["Dark.xaml"] } }""")]
+    [InlineData("""{ "themeFiles": { "light": ["Light.xaml"] } }""")]
+    public void Every_non_default_config_value_shows_in_config_overrides(string config)
+    {
+        var cfg = Path.Combine(Dir(), "c.json");
+        File.WriteAllText(cfg, config);
+        var json = Path.Combine(Dir(), "r.json");
+
+        Run("--config", cfg, "--json", json, CleanProject());
+
+        Assert.True(ConfigOverrides(json), $"configOverrides stayed false for {config}");
+    }
+
+    [Fact] // 什麼都沒設：照舊是 false（不然上面那條全綠也說明不了什麼）
+    public void A_run_with_no_settings_has_no_config_overrides()
+    {
+        var json = Path.Combine(Dir(), "r.json");
+        Run("--json", json, CleanProject());
+        Assert.False(ConfigOverrides(json));
+    }
+
+    [Fact] // 被掃的樹裡的設定檔寫 dialect，fail 級的 dangling-static 就不見了 —— 這件事一定要講出來
+    public void A_dialect_in_the_scanned_trees_config_is_announced()
+    {
+        var plain = WpfAppUsingAWinUiKey();
+        var (exitPlain, _, _) = Run(plain);
+        Assert.Equal(1, exitPlain);   // 前提：沒有設定檔時它真的擋
+
+        var withCfg = WpfAppUsingAWinUiKey();
+        File.WriteAllText(Path.Combine(withCfg, "xamlkeys.config.json"), """{ "dialect": "winui" }""");
+        var json = Path.Combine(Dir(), "r.json");
+        var (exit, _, err) = Run("--json", json, withCfg);
+
+        Assert.Equal(0, exit);   // 設定檔真的改了判定（這就是為什麼一定要講）
+        Assert.Contains("found in the scanned tree", err);
+        Assert.True(ConfigOverrides(json));
+    }
+
+    [Theory] // 那句 note 講的是**設定檔**。使用者自己下的旗標不是設定檔改的，不能算到它頭上
+    [InlineData("--exclude", "zzz")]
+    [InlineData("--min-coverage", "0")]
+    [InlineData("--fail-on", "warn")]
+    [InlineData("--dialect", "winui")]
+    [InlineData("--include-tests", null)]
+    public void A_flag_of_the_users_own_is_not_blamed_on_the_trees_config(string flag, string? value)
+    {
+        var root = CleanProject();
+        File.WriteAllText(Path.Combine(root, "xamlkeys.config.json"), "{}");
+
+        string[] args = value is null ? [flag, root] : [flag, value, root];
+        var (_, _, err) = Run(args);
+
+        Assert.DoesNotContain("found in the scanned tree", err);
+    }
+
     [Fact] // 空的 entries 是合法的 baseline：一條都不壓
     public void An_empty_baseline_suppresses_nothing()
     {

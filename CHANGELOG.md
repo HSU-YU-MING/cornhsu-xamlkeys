@@ -7,6 +7,27 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
+## [Unreleased]
+
+2026-12-24 全面稽核找到的問題，一次修完。
+
+### Upgrading
+
+- **`summary.configOverrides` 會比以前常是 `true`。** 設定檔（或命令列）寫了 `dialect`、`failOn`、`themeFiles`
+  的話，它現在也算「有非預設設定」。被掃的樹裡自動撿到的設定檔寫了這幾個欄位，stderr 也會印那句
+  `note: using '…' found in the scanned tree`。結果（finding 與退出碼）不變。
+
+### Fixed
+
+- **被掃的樹裡的設定檔寫 `dialect`，工具一句都不講**（`Config.HasOverrides`）。
+  WPF 專案引用 WinUI 才有的框架鍵（`{StaticResource TextFillColorPrimaryBrush}`）是 fail 級的
+  `dangling-static`；PR 自帶一份只寫 `{ "dialect": "winui" }` 的 `xamlkeys.config.json`，
+  那個鍵就變成「框架提供」、exit 1 變 exit 0 —— 而「found in the scanned tree」那句 note 與
+  `summary.configOverrides` 都看不到它（`failOn`、`themeFiles` 也一樣漏了）。
+  `docs/config-schema.md` 寫的「任何非預設值 → `configOverrides: true`」現在是實話。
+- **那句 note 會把你自己的旗標算到設定檔頭上。** 一個 `{}` 的設定檔加上 `--exclude zzz`
+  就印「它改了設定」。現在只看設定檔本身。
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

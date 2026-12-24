@@ -255,6 +255,11 @@ catch (ConfigException ex)
     return 2;
 }
 
+// ⚠ 「設定檔有沒有改東西」要在旗標合進來**之前**判斷。之後再看的話，使用者自己下的
+//   `--exclude`、`--min-coverage` 會被算到設定檔頭上 —— 一個 `{}` 的設定檔加上 `--exclude zzz`
+//   就印出「它改了設定」，而那個檔什麼都沒改（2026-12-24 稽核）。
+var configFileOverrides = config.HasOverrides;
+
 // 旗標覆寫 config
 if (failOnFlag is not null) config.FailOn = failOnFlag == "warn" ? Severity.Warn : Severity.Fail;
 if (minCoverage is { } m) config.MinCoverage = m;
@@ -270,10 +275,10 @@ if (includeTests) config.IncludeTests = true;
 //   那個檔案就是 PR 的內容 —— 它可以把 severities 全部降成 info、
 //   或用 usedAtRuntime 把整批鍵壓掉，把守門員靜靜關掉。
 //   不禁止（本地使用者就是靠它設定），但**一定要講出來**，而且只在它真的放寬了結果時講。
-if (autoDiscoveredConfig is not null && config.HasOverrides)
+if (autoDiscoveredConfig is not null && configFileOverrides)
     Console.Error.WriteLine(
-        $"note: using '{autoDiscoveredConfig}' found in the scanned tree; it changes severities, " +
-        $"suppressions or thresholds. Pass --config explicitly to control which file is used.");
+        $"note: using '{Report.OneLine(autoDiscoveredConfig)}' found in the scanned tree; it changes severities, " +
+        $"suppressions, thresholds, the dialect or theme files. Pass --config explicitly to control which file is used.");
 
 // ── 畫面查找紀錄的入口 ────────────────────────────────────────────────────
 // ⚠ 放在這裡（設定讀完、靜態掃描之前）是刻意的：它要用同一份設定，但不跑靜態報告。

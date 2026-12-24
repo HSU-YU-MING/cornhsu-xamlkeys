@@ -5,9 +5,10 @@
 **不認得的屬性是錯誤，不是忽略。** 打錯字的設定靜默失效，使用者會以為自己設了、
 實際上沒有 —— 那比沒有這個設定更糟。
 
-**自動撿到的設定檔會被印出來**（只在它真的放寬了結果時）。理由：在 CI 上掃一個 PR 的時候，
-那個檔案就是 PR 的內容，它可以把 `severities` 全部降成 `info` 把守門員靜靜關掉。
-不禁止，但一定要留下痕跡。用 `--config` 明確指定可以避免這件事。
+**自動撿到的設定檔會被印出來**（只在它真的改了某一個欄位時；空的 `{}` 不印）。理由：在 CI 上掃一個 PR 的時候，
+那個檔案就是 PR 的內容，它可以把 `severities` 全部降成 `info`、或寫 `dialect` 把合併優先序倒過來，
+把守門員靜靜關掉。不禁止，但一定要留下痕跡。用 `--config` 明確指定可以避免這件事。
+判斷的是**設定檔本身**：你自己下的 `--exclude`、`--min-coverage` 那些旗標不會被算到設定檔頭上。
 
 ---
 
@@ -70,11 +71,11 @@
 
 | 設定 | 痕跡 |
 |---|---|
-| 任何非預設值 | `summary.configOverrides: true` |
+| 任何非預設值（上表**每一個**欄位，含 `dialect`、`failOn`、`themeFiles`；`dialect` 寫得跟偵測結果一樣也算，因為它把偵測關掉了）。命令列旗標的覆寫也算 | `summary.configOverrides: true` |
 | `usedAtRuntime` 蓋到的鍵 | `summary.suppressed` |
 | `externalDictionaries` 解析成功 | `summary.coverage` 上升、`summary.externalSources` 變短 |
 | `includeTests` | `summary.testFilesExcluded` 變 0 |
-| 自動撿到的設定檔 | stderr 的一行 note |
+| 自動撿到的設定檔（改了任何一個欄位） | stderr 的一行 note |
 
 這不是為了防誰，是因為這個工具的 finding 會讓人去刪檔案 ——
 **「工具沒看到」與「看到了沒問題」必須分得開。**

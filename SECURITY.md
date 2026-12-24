@@ -46,7 +46,10 @@ off from inside the change being reviewed.
 
 This is not forbidden, because it is also how people configure the tool locally. Instead:
 
-- the run **prints a note on stderr** whenever an auto-discovered config actually loosens the result;
+- the run **prints a note on stderr** whenever an auto-discovered config sets any field at all
+  (an empty `{}` is not announced, and your own command-line flags are not blamed on the file).
+  That includes `dialect`, which reverses merge priority and can turn a fail-level `dangling-static`
+  into a framework-provided key (in 0.6.0 and earlier, `dialect`, `failOn` and `themeFiles` were not announced);
 - `summary.configOverrides` is `true` in the JSON report whenever any non-default setting is in play.
 
 **In CI, pass `--config <path>` explicitly** — pointing at a file outside the pull request's reach —

@@ -68,10 +68,19 @@ public sealed class Config
         SeverityOverrides.TryGetValue(kind, out var s) ? s : DefaultSeverity(kind);
 
     /// <summary>有任何非預設的設定嗎？summary 要據此標記。</summary>
+    /// <remarks>
+    /// ⚠ <b>每一個欄位都要在這裡</b>（docs/config-schema.md 寫的是「任何非預設值」）。2026-12-24 稽核前
+    ///   漏了 <c>dialect</c>、<c>failOn</c>、<c>themeFiles</c>：被掃的樹裡的設定檔寫 <c>dialect: winui</c>
+    ///   就能讓一個 WPF 專案的 fail 級 dangling-static 變成「框架提供」，而 stderr 一句都沒講、
+    ///   <c>configOverrides</c> 還是 false。<c>dialect</c> 寫得跟偵測結果一樣也算：它把偵測關掉了。
+    ///   新增設定欄位時，<c>CliExitPathTests.Every_non_default_config_value_shows_in_config_overrides</c> 要多一列。
+    /// </remarks>
     public bool HasOverrides =>
         SeverityOverrides.Count > 0 || UsedAtRuntime.Count > 0 ||
         ExternalDictionaries.Count > 0 || Exclude.Count > 0 || IncludeTests ||
-        Math.Abs(MinCoverage - 80.0) > double.Epsilon;
+        Math.Abs(MinCoverage - 80.0) > double.Epsilon ||
+        !DialectAutoDetected || FailOn != Severity.Fail ||
+        DarkFiles.Count > 0 || LightFiles.Count > 0;
 
     public static Config Load(string path)
     {
