@@ -20,6 +20,9 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   東西（以及根本不是 JSON 物件的 baseline）以前一條都不壓、exit 1；現在是 exit 2 並說
   「regenerate it with --write-baseline」。`--write-baseline` 寫出來的檔一直都是對的形狀，手改過的才會碰到。
 - **`themeFiles` 裡不認得的鍵現在是 exit 2**（例如打錯字的 `"drak"`），跟頂層不認得的屬性同一條規矩。
+- **`--rules` 只收 `--config` 與 `--lang`。** `--min-coverage`、`--fail-on`、`--dialect`、`--include-tests`、
+  `--show-info`、`--expect-fingerprint`、`--expectations` 以前被靜靜忽略（exit 0），現在是 exit 2
+  （四件套一致）。想在目錄裡看別的門檻，用 `--config`。
 
 ### Fixed
 
@@ -35,6 +38,15 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `{"severities":{"unused":1}}`、`{"externalDictionaries":[1]}`、`[]` 當 baseline、`--config` 指到資料夾……
   現在一律 exit 2、訊息指到欄位。自動撿到的設定檔來自被掃的 PR，所以以前 PR 作者可以讓稽核崩潰、
   一份報告都不出（閘門仍是紅的，不是假綠燈，但「2 = 設定或輸入錯誤」那條約定破了）。
+- **`--rules --min-coverage 50` 照印「At least 80%」**：目錄跟同一組旗標實際跑出來的 gate 不一樣，
+  README 卻說分析用的輸入一律拒收。見上面 Upgrading。
+- **不可信的理由把門檻四捨五入成整數**：`--min-coverage 85.5` 印成「minimum 86%」，而 `--rules` 印 85.5%。
+  現在兩邊都印 85.5%。
+- **`--rules` 還說「四件套裡只有這一支讀得比 WPF 多」**（中英都是）。兩份 README 在 #41 就改掉了 ——
+  另外三支現在也讀 WinUI／Avalonia／MAUI；這支是唯一連 Xamarin.Forms 都讀的。
+- **中文的 `--rules` 印出字面的 Markdown `**`**（主控台不是 Markdown）。改用「」強調。
+- **`--help`、`--rules` 把 exit 3 講得太窄**：漏了「XAML 檔讀不進來的太多」那一道（同一個 `--min-coverage`）。
+  `--help`、`--rules`、兩份 README 的選項說明與 Action 的 `min-coverage` 說明都補上了。
 
 ## [0.6.0] - 2026-12-17
 

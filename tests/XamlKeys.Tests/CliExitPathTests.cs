@@ -161,6 +161,24 @@ public class CliExitPathTests : IDisposable
         Assert.Contains("references inside them were not seen", err);
     }
 
+    [Fact] // --help 以前把 exit 3 講成「什麼都沒找到、或讀不到的字典太多」，漏了上面那一條（同一個 --min-coverage）
+    public void The_help_names_every_way_to_exit_three_and_what_min_coverage_floors()
+    {
+        var (exit, help, _) = Run("--help");
+        Assert.Equal(0, exit);
+
+        var lines = help.Replace("\r\n", "\n").Split('\n');
+        var three = string.Join(" ", lines.SkipWhile(l => !l.TrimStart().StartsWith("3  ", StringComparison.Ordinal))
+                                          .Take(2).Select(l => l.Trim()));
+        Assert.Contains("nothing found", three);
+        Assert.Contains("dictionaries unreadable", three);
+        Assert.Contains("fail to parse", three);
+
+        var floor = string.Join(" ", lines.SkipWhile(l => !l.TrimStart().StartsWith("--min-coverage", StringComparison.Ordinal))
+                                          .Take(2).Select(l => l.Trim()));
+        Assert.Contains("XAML files that must parse", floor);
+    }
+
     [Theory] // --min-coverage 也是剖析成功率的下限（docs/config-schema.md 寫的）；剛好等於下限算過
     [InlineData("50", 0)]
     [InlineData("50.1", 3)]

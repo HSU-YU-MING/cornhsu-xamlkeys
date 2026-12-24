@@ -39,7 +39,7 @@ inputs:
     required: false
     default: ''
   min-coverage:
-    description: 'Fail the job (exit 3) when fewer than this percentage (0-100) of merged dictionaries could be resolved. Omit to use the config file''s minCoverage, else 80; 0 disables'
+    description: 'Fail the job (exit 3) when fewer than this percentage (0-100) of merged dictionaries could be resolved, or of XAML files could be parsed. Omit to use the config file''s minCoverage, else 80; 0 disables'
     required: false
     default: ''
   comment:

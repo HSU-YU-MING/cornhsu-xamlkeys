@@ -216,7 +216,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 | `config` | `root` 裡的 `xamlkeys.config.json` | 設定檔 |
 | `baseline` | 無 | 棘輪檔：只報基準線外的 finding |
 | `fail-on` | 設定檔，否則 `fail` | `fail` 或 `warn` |
-| `min-coverage` | 設定檔，否則 80 | 合併字典要解析得到的比例下限，低於它 job exit 3 |
+| `min-coverage` | 設定檔，否則 80 | 合併字典要解析得到的比例下限（XAML 檔讀得進來的比例也是），低於它 job exit 3 |
 | `comment` | `true` | 把報告貼成（或更新）PR 留言（要 `pull-requests: write`；沒有的話那一步 403、略過，gate 照擋） |
 | `sarif` | `false` | 把 SARIF 上傳到 code scanning（要 `security-events: write`） |
 | `upload-report` | `true` | 把 JSON 與 Markdown 報告上傳成 artifact |
@@ -276,7 +276,8 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --stale                  搭配 --baseline，列出已經不再出現的項目
 --fail-on warn|fail      守門等級（預設：fail）
 --dialect wpf|winui      合併順序的方言（預設：由專案檔判定）
---min-coverage <0-100>   合併字典至少要有多少比例解析得到（預設 80）
+--min-coverage <0-100>   合併字典至少要有多少比例解析得到、XAML 檔至少要有多少比例
+                         讀得進來（預設 80）
 --screen <path>          稽核這份畫面檔裡記錄的資源查找
                          （可重複：一個主題一份；要搭配 --expect-fingerprint
                          與 --expectations）
@@ -284,6 +285,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
                          另外提供的指紋，畫面檔必須跟它對得上
 --expectations <path>    進版控的情境清單：這是哪個情境、每份紀錄一定要有哪些控制項
 --rules                  印出每一種 finding 的代號、判定與後果
+                         （只收 --config 與 --lang；給別的選項是 exit 2）
 --exclude <fragment>     略過路徑中含有這段文字的檔案（可重複）
 --only <file|folder>     只報這些（可重複）；不能跟 --write-baseline 併用
 --include-tests          連測試專案與 fixture 資料夾一起掃
@@ -321,7 +323,7 @@ xamlkeys --rules --lang zh-Hant
 `(?)` 標的是**可能是這支工具自己看得不夠**的那幾種 —— `out-of-scope`（這裡的作用域是靜態近似）、
 `unused` 與 `external`。它的意思不是「可以忽略」，是「怪程式碼之前先確認這支工具的視野」。
 
-目錄接著印出**信任門檻**：合併字典的邊至少要有多少比例解析得到，否則這一跑 exit 3；以及摘要裡一律會計數的
+目錄接著印出**信任門檻**：合併字典的邊至少要有多少比例解析得到（XAML 檔也要有同樣比例讀得進來），否則這一跑 exit 3；以及摘要裡一律會計數的
 三條放寬的路 —— 每一條都是「這個鍵算有人用，而這支工具沒看到真的查找」。
 
 加 `--config <path>` 時印的是那個檔的值。被覆寫的分級**兩個都印**：
@@ -332,7 +334,8 @@ xamlkeys --rules --lang zh-Hant
 
 只印生效的那個，會讓人以為 `unused` 一向會擋；只印預設的，目錄就跟這一跑實際套用的門對不上。
 
-任何分析用的輸入都是拒收、不是忽略：`xamlkeys --rules --json r.json` 是 exit 2。
+任何分析用的輸入都是拒收、不是忽略：`xamlkeys --rules --json r.json` 是 exit 2，`--rules --min-coverage 50` 也是
+—— 想看別的門檻請用 `--config`。只收 `--config` 與 `--lang`。
 
 ### 縮小報告範圍
 

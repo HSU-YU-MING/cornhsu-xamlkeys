@@ -59,7 +59,7 @@ public static class Rules
             "一整個檔從來沒被載入：裡面的東西一個都不生效"),
         FindingKind.External => lang.T(
             "NOT a problem: the key may come from a dictionary this tool could not read",
-            "**不是**問題：那個鍵可能來自這支工具讀不到的字典"),
+            "「不是」問題：那個鍵可能來自這支工具讀不到的字典"),
         _ => "",
     };
 
@@ -116,13 +116,15 @@ public static class Rules
 
         Head(lang.T("the trust gate", "可信度那道門"));
         Para(lang.T(
-            $"At least {cfg.MinCoverage:0.#}% of merged dictionary edges must resolve, or the run exits 3.\n"
+            $"At least {cfg.MinCoverage:0.#}% of merged dictionary edges must resolve, and at least\n"
+            + $"{cfg.MinCoverage:0.#}% of the XAML files must parse, or the run exits 3.\n"
             + "A pass over a project the tool did not understand is not a pass: unreadable\n"
             + "dictionaries turn real dangling references into 'external', which reports nothing.\n"
             + "--min-coverage 0 opts out. Three loosening paths are always counted in the summary\n"
             + "(keys named near dynamic lookups, keys matching a composed pattern, keys named in code):\n"
             + "each one is a reason a key counts as used without this tool having seen a real lookup.",
-            $"合併字典的邊至少要解得開 {cfg.MinCoverage:0.#}%，否則這一跑 exit 3。\n"
+            $"合併字典的邊至少要解得開 {cfg.MinCoverage:0.#}%、XAML 檔至少要有 {cfg.MinCoverage:0.#}% 讀得進來，\n"
+            + "否則這一跑 exit 3。\n"
             + "在一個工具沒看懂的專案上「通過」不算通過：讀不到的字典會把真正的死引用變成\n"
             + "external，而那一類什麼都不報。--min-coverage 0 可以關掉這道門。\n"
             + "摘要裡一律會數三條放寬的路（鍵名出現在動態查找附近、鍵名對上組合出來的樣式、\n"
@@ -138,13 +140,13 @@ public static class Rules
             + ".xaml 與 .axaml 都會掃。"));
         o.WriteLine();
         Para(lang.T(
-            "This is the one tool in the set that reads more than WPF, and the reason is that a\n"
-            + "resource key is resolved by rules this tool can read out of the XAML itself. Where\n"
-            + "those rules differ, it follows the dialect of the dictionary it is looking at, not of\n"
-            + "the run — one tree can mix them:",
-            "四件套裡只有這一支讀得比 WPF 多，理由是：資源鍵怎麼解析，規則就寫在 XAML 本身，\n"
-            + "這支工具讀得出來。規則有差別的地方，它照**正在讀的那本字典**的方言走，不是照\n"
-            + "整跑的方言 —— 同一棵樹裡可以混著用："));
+            "It is the only tool in the set that reads Xamarin.Forms (the other three read more\n"
+            + "than WPF too, each with its own gaps). It can, because a resource key is resolved by\n"
+            + "rules this tool can read out of the XAML itself. Where those rules differ, it follows\n"
+            + "the dialect of the dictionary it is looking at, not of the run — one tree can mix them:",
+            "四件套裡只有這一支連 Xamarin.Forms 都讀（另外三支也讀得比 WPF 多，各有各的缺口）。\n"
+            + "讀得到，是因為資源鍵怎麼解析，規則就寫在 XAML 本身，這支工具讀得出來。規則有差別的\n"
+            + "地方，它照「正在讀的那本字典」的方言走，不是照整跑的方言 —— 同一棵樹裡可以混著用："));
         Para(lang.T(
             "WPF, Avalonia      a merged key resolves to the LAST dictionary merged\n"
             + "MAUI               the LAST one too — checked against the framework's own\n"
@@ -152,10 +154,10 @@ public static class Rules
             + "WinUI/UWP          resolves in the INVERSE of declaration order\n"
             + "Xamarin.Forms      its device styles are keys the framework defines, so a\n"
             + "                   reference to one is not dangling",
-            "WPF、Avalonia      合併進來的鍵，解析到**最後**合併的那一本\n"
+            "WPF、Avalonia      合併進來的鍵，解析到「最後」合併的那一本\n"
             + "MAUI               也是最後那一本 —— 對著框架自己的原始碼查過的，\n"
             + "                   不是看它長得像 WPF 就當成一樣\n"
-            + "WinUI/UWP          照宣告順序的**反序**解析\n"
+            + "WinUI/UWP          照宣告順序的「反序」解析\n"
             + "Xamarin.Forms      它的 device style 是框架自己定義的鍵，所以引用它\n"
             + "                   不算死引用"), indent: "    ");
         o.WriteLine();
@@ -168,19 +170,21 @@ public static class Rules
             + "every merged dictionary; this tool ranks it below them. No project in the corpus\n"
             + "writes that shape (0 of 3,666 MAUI XAML files), so no rule claims it either way.",
             ".NET MAUI 的合併順序對著框架自己的原始碼查過了（dotnet/maui，語料釘的那個 commit）：\n"
-            + "合併字典是**反向**走的，所以最後合併的那一本贏 —— 跟 WPF 同一條；字典自己的鍵也\n"
-            + "排在它合併進來的任何一本前面。還沒模型化的那一層**不是 MAUI 專屬的**：同一個字典\n"
+            + "合併字典是「反向」走的，所以最後合併的那一本贏 —— 跟 WPF 同一條；字典自己的鍵也\n"
+            + "排在它合併進來的任何一本前面。還沒模型化的那一層「不是 MAUI 專屬的」：同一個字典\n"
             + "既寫了 Source、又有自己的 MergedDictionaries 時，MAUI 把那個 Source 排在所有合併\n"
-            + "字典**之上**，這支工具把它排在**之下**。語料裡沒有任何專案這樣寫（3,666 個 MAUI\n"
+            + "字典「之上」，這支工具把它排在「之下」。語料裡沒有任何專案這樣寫（3,666 個 MAUI\n"
             + "XAML 檔裡 0 個），所以兩邊都不下判斷。"));
 
         Head(lang.T("exit codes", "退出碼"));
         // 退出碼的數字與旗標名不翻：識別字
         Para(lang.T(
             "0 pass   1 findings at or above --fail-on   2 usage, config or input error\n"
-            + "3 result not trustworthy (coverage below --min-coverage)",
+            + "3 result not trustworthy: nothing found, or below --min-coverage (too many merged\n"
+            + "  dictionaries unreadable, or too many XAML files that fail to parse)",
             "0 通過   1 有達到 --fail-on 的發現   2 用法、設定或輸入檔錯誤\n"
-            + "3 結果不能信（解析率低於 --min-coverage）"));
+            + "3 結果不能信：什麼都沒掃到，或低於 --min-coverage（讀不到的合併字典太多、\n"
+            + "  或解析失敗的 XAML 檔太多）"));
         o.WriteLine();
         Para(lang.T(
             "Suppress one finding with a comment right before the line (the reason is required):",

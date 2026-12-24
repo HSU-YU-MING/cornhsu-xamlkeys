@@ -255,7 +255,7 @@ public sealed class AnalysisResult
         if (Coverage < Config.MinCoverage)
         {
             reason = $"only {Coverage:F1}% of merged dictionaries could be resolved " +
-                     $"(minimum {Config.MinCoverage:F0}%) -- 'unused' cannot be trusted";
+                     $"(minimum {Config.MinCoverage:0.#}%) -- 'unused' cannot be trusted";
             return true;
         }
 
@@ -273,7 +273,7 @@ public sealed class AnalysisResult
         if (XamlFiles > 0 && 100.0 * parsed / XamlFiles < Config.MinCoverage)
         {
             reason = $"{ParseErrors.Count} of {XamlFiles} XAML file(s) could not be parsed " +
-                     $"(minimum {Config.MinCoverage:F0}% must parse) -- references inside them were not seen";
+                     $"(minimum {Config.MinCoverage:0.#}% must parse) -- references inside them were not seen";
             return true;
         }
 

@@ -185,12 +185,19 @@ if (lang != Lang.En)
 //   不然目錄會跟這次實際的 gate 不一樣。
 if (rules)
 {
+    // ⚠ 只收 --config 與 --lang（四件套定的）。其他每一個稽核旗標都要在這張表上 ——
+    //   2026-12-24 稽核前漏了下面第二段那七個：`--rules --min-coverage 50` 是 exit 0、照印「At least 80%」，
+    //   目錄就跟同一組旗標實際跑出來的 gate 不一樣。加新旗標時記得也加進來
+    //   （RulesTests.It_rejects_every_analysis_flag_rather_than_ignoring_it）。
     var other = new (bool Given, string Name)[]
     {
         (root is not null, "a path to scan"), (jsonPath is not null, "--json"), (sarifPath is not null, "--sarif"),
         (htmlPath is not null, "--html"), (mdPath is not null, "--md"), (baselinePath is not null, "--baseline"),
         (writeBaselinePath is not null, "--write-baseline"), (listStale, "--stale"), (msbuild, "--msbuild"),
         (excludes.Count > 0, "--exclude"), (onlys.Count > 0, "--only"), (screens.Count > 0, "--screen"),
+        (minCoverage is not null, "--min-coverage"), (failOnFlag is not null, "--fail-on"),
+        (dialectFlag is not null, "--dialect"), (includeTests, "--include-tests"), (showInfo, "--show-info"),
+        (fingerprintPath is not null, "--expect-fingerprint"), (expectationsPath is not null, "--expectations"),
     }.Where(x => x.Given).Select(x => x.Name).ToArray();
     if (other.Length > 0)
     {
@@ -538,7 +545,8 @@ static void PrintUsage(TextWriter o)
           --stale                  with --baseline, list entries that no longer occur
           --fail-on warn|fail      gate level (default: fail)
           --dialect wpf|winui      merge-order dialect (default: detected from the project files)
-          --min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
+          --min-coverage <0-100>   minimum share of merged dictionaries that must resolve, and of
+                                   XAML files that must parse (default 80)
           --screen <path>          audit the resource lookups recorded in this screen file
                                    (repeatable: one file per theme; needs --expect-fingerprint
                                    and --expectations)
@@ -548,7 +556,8 @@ static void PrintUsage(TextWriter o)
                                    which controls every recording must contain
           --rules                  print what this tool reports: every finding kind with its id,
                                    slug, default severity and what happens if you ignore it, plus
-                                   the trust gate. Analyses nothing, needs no path. With --config
+                                   the trust gate. Analyses nothing, needs no path, and takes only
+                                   --config and --lang (any other option is exit 2). With --config
                                    it prints that file's severities and coverage floor
           --exclude <fragment>     skip paths containing this fragment (repeatable)
           --only <file|folder>     report only these (repeatable). The whole project is still
@@ -569,6 +578,7 @@ static void PrintUsage(TextWriter o)
           0  clean
           1  findings at or above the gate
           2  usage, config or input error
-          3  result is not trustworthy (nothing found, or too many dictionaries unreadable)
+          3  result is not trustworthy (nothing found, too many dictionaries unreadable,
+             or too many XAML files that fail to parse)
         """);
 }

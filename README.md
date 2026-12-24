@@ -234,7 +234,7 @@ come from the scanned repository).
 | `config` | `xamlkeys.config.json` in `root` | config file |
 | `baseline` | none | ratchet file: only findings outside it are reported |
 | `fail-on` | config, else `fail` | `fail` or `warn` |
-| `min-coverage` | config, else 80 | share of merged dictionaries that must resolve; below it the job exits 3 |
+| `min-coverage` | config, else 80 | share of merged dictionaries that must resolve (and of XAML files that must parse); below it the job exits 3 |
 | `comment` | `true` | post or update the report as a PR comment (needs `pull-requests: write`; without it that step gets a 403 and is skipped over, the gate still applies) |
 | `sarif` | `false` | upload SARIF to code scanning (needs `security-events: write`) |
 | `upload-report` | `true` | upload the JSON and Markdown reports as an artifact |
@@ -335,7 +335,8 @@ Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Tr
 --stale                  with --baseline, list entries that no longer occur
 --fail-on warn|fail      gate level (default: fail)
 --dialect wpf|winui      merge-order dialect (default: detected from the project files)
---min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
+--min-coverage <0-100>   minimum share of merged dictionaries that must resolve, and of
+                         XAML files that must parse (default 80)
 --screen <path>          audit the resource lookups recorded in this screen file
                          (repeatable: one file per theme; needs --expect-fingerprint
                          and --expectations)
@@ -344,6 +345,7 @@ Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Tr
 --expectations <path>    the version-controlled scenario list: which scenario this is and
                          which controls every recording must contain
 --rules                  print every finding kind with its id, severity and consequence
+                         (takes only --config and --lang; any other option is exit 2)
 --exclude <fragment>     skip paths containing this fragment (repeatable)
 --only <file|folder>     report only these (repeatable); cannot be combined with --write-baseline
 --include-tests          also scan test projects and fixture folders
@@ -383,7 +385,7 @@ and that depends on the consequence, not on the definition.
 it means check this tool's field of view before blaming the code.
 
 The catalogue then prints the **trust gate**: the share of merged dictionary edges that must resolve
-or the run exits 3, and the three loosening paths that are always counted in the summary — each one
+(and of XAML files that must parse) or the run exits 3, and the three loosening paths that are always counted in the summary — each one
 a reason a key counts as used without this tool having seen a real lookup.
 
 With `--config <path>` it prints that file's values. An overridden severity shows **both**:
@@ -395,7 +397,8 @@ With `--config <path>` it prints that file's values. An overridden severity show
 Printing only the effective one would suggest `unused` always gates; printing only the default would
 make the catalogue disagree with the gate this run actually applies.
 
-Every analysis input is rejected rather than ignored: `xamlkeys --rules --json r.json` is exit 2.
+Every analysis input is rejected rather than ignored: `xamlkeys --rules --json r.json` is exit 2, and so is
+`--rules --min-coverage 50` — use `--config` to see another floor. Only `--config` and `--lang` are accepted.
 `--rules --lang zh-Hant` prints the catalogue in Traditional Chinese. The ids, slugs, severities and
 framework names stay English: they are identifiers, and the columns are aligned around them.
 
