@@ -75,6 +75,24 @@ public class VerifyScriptTests
         return File.Exists(fallback) ? fallback : null;
     }
 
+    // 本機驗證清單要跟 CI 對齊（2026-12-24 稽核：verify-screen-sample.ps1 在 CI 跑、三份文件都沒列）。
+    // ci.yml 跑的每一支 scripts/verify-* 與 dotnet format，都要出現在三份文件的清單裡。
+    [Theory]
+    [InlineData("CONTRIBUTING.md")]
+    [InlineData("CLAUDE.md")]
+    [InlineData("AGENTS.md")]
+    [InlineData("RELEASING.md")]
+    public void The_local_verification_list_names_everything_ci_runs(string doc)
+    {
+        var ci = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, ".github", "workflows", "ci.yml"));
+        var scripts = Regex.Matches(ci, @"scripts/(verify-[a-z-]+\.(?:ps1|sh))").Select(m => m.Groups[1].Value).Distinct().ToList();
+        Assert.Contains("verify-screen-sample.ps1", scripts);   // 前提：這條守的就是它
+
+        var text = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, doc));
+        Assert.All(scripts, s => Assert.Contains(s, text, StringComparison.Ordinal));
+        Assert.Contains("dotnet format XamlKeys.slnx --verify-no-changes", text, StringComparison.Ordinal);
+    }
+
     // verify-baselines：工具跑掛（exit 2、沒寫 JSON）時不能去比 %TEMP% 裡上一輪的舊報告；三個專案都找不到時不能 exit 0。
     [Fact]
     public void Verify_baselines_does_not_compare_a_stale_report_or_pass_on_nothing()

@@ -423,13 +423,15 @@ ignore 註解語法、稽核範圍的硬規則。
 ## 驗證
 
 ```bash
+dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接紅
 dotnet test XamlKeys.slnx                    # 單元 + CLI 契約 + 語料教訓
 ./scripts/verify-readme-sample.ps1           # README 的示範輸出沒走鐘
-./scripts/verify-baselines.ps1               # 自家三個專案的結果沒有無聲變動
+./scripts/verify-screen-sample.ps1           # 兩份 README 的畫面查找示範輸出沒走鐘
 bash scripts/verify-readme-facts.sh          # README 的 Action 範例釘的版本 = CHANGELOG 最新版（--update 重貼）
 bash scripts/verify-shared-format.sh         # 共用格式的綱要與樣本跟上游逐位元組相同
-dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接紅
+./scripts/verify-baselines.ps1               # CI 不跑：自家三個專案的結果沒有無聲變動
 ```
+⚠ 這份清單跟 CONTRIBUTING、RELEASING 與 `ci.yml` 對齊（`VerifyScriptTests` 檢查 ci.yml 跑的每一支都列在三份文件裡）。
 
 ## `dotnet format` 是 CI 的一關（2026-12-10 起）
 

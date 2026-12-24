@@ -8,8 +8,9 @@
 
 [English](README.md)
 
-`{StaticResource}` 指向一個不存在的鍵，執行期會丟例外。同一本字典裡放兩個一樣的 `x:Key`，
-載入時 parser 一樣會丟錯 —— 而**這兩件事編譯器都不檢查**。
+`{StaticResource}` 指向一個不存在的鍵，執行期會丟例外，而**編譯器不檢查這件事**。
+獨立字典檔裡放兩個一樣的 `x:Key`，載入時 parser 一樣會丟錯 —— 編譯器只在重複的鍵寫在
+同一個編譯的檔裡時擋下來（`MC3020`）。
 被合併順序默默蓋掉的鍵會一直畫錯顏色。沒人用的鍵會一直躺在那裡，直到有人刪錯那一個。
 
 XamlKeys 解析你的 XAML，算出**每一個引用實際上會解析到哪一份定義**，有問題就讓 CI 紅燈。
@@ -235,11 +236,16 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 
 ```yaml
 - run: dotnet tool install -g Cornhsu.XamlKeys
-- run: xamlkeys src --sarif xamlkeys.sarif
+- run: xamlkeys . --sarif xamlkeys.sarif
 - uses: github/codeql-action/upload-sarif@v4
+  if: ${{ !cancelled() && hashFiles('xamlkeys.sarif') != '' }}
   with:
     sarif_file: xamlkeys.sarif
 ```
+
+上傳那一步一定要有那個 `if:`：工具找到東西時是 exit 1，job 已經在失敗，沒有 `if:` 的步驟會被略過 ——
+少了它，finding 永遠到不了 code scanning。SARIF 裡的路徑相對於你掃的資料夾，而 code scanning 把它們當成相對於
+repo 根目錄，所以像這裡一樣從根目錄（`.`）掃；掃子資料夾的話，Action 會替你改寫路徑。
 
 ## 設定檔
 

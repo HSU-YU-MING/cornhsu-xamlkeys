@@ -8,8 +8,9 @@
 
 [繁體中文](README.zh-Hant.md)
 
-A `{StaticResource}` whose key does not exist throws at runtime. The same `x:Key` twice in one
-dictionary throws at load time too — and **the XAML compiler checks neither**. A key that merge
+A `{StaticResource}` whose key does not exist throws at runtime, and **the XAML compiler does not check
+it**. The same `x:Key` twice in a dictionary that has its own file throws at load time too — the compiler
+only stops the duplicate when it is written inline in the same compiled file (`MC3020`). A key that merge
 order quietly shadows renders the wrong colour forever. A key nobody uses sits there until someone
 deletes the wrong one.
 
@@ -251,11 +252,17 @@ request can change) is not used; a private feed goes in the runner's user-level 
 
 ```yaml
 - run: dotnet tool install -g Cornhsu.XamlKeys
-- run: xamlkeys src --sarif xamlkeys.sarif
+- run: xamlkeys . --sarif xamlkeys.sarif
 - uses: github/codeql-action/upload-sarif@v4
+  if: ${{ !cancelled() && hashFiles('xamlkeys.sarif') != '' }}
   with:
     sarif_file: xamlkeys.sarif
 ```
+
+The upload step needs that `if:`: when the tool finds something it exits 1, the job is failing, and a step without
+`if:` is skipped -- so without it the findings never reach code scanning. The paths in the SARIF are relative to the
+folder you scan, and code scanning reads them as relative to the repository root, so scan from the root (`.`), as
+here; the Action does that rewriting for you when you scan a subfolder.
 
 Exit codes:
 
