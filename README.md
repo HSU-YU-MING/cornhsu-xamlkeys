@@ -117,10 +117,22 @@ break the app. Every blind spot is therefore **counted and printed**, never swal
 - a key handed to such a lookup through a variable (`var k = ok ? "Green" : "Red"; ...SetResourceReference(p, k)`)
   → any string in that file that matches a key name counts as a use, and the number is printed
 - keys in a **library** project → not checked at all (they are that library's public API)
-- too many unreadable dictionaries → **exit 3**, "result is not trustworthy"
+- too many unreadable dictionaries, or too many XAML files that fail to parse → **exit 3**, "result is not trustworthy"
 
 `exit 3` is deliberate. "I could not see your dictionaries" and "I looked and found nothing wrong"
 must not produce the same green tick.
+
+## HTML report
+
+On an older project the console is a wall (ScreenToGif alone is 672 findings in the corpus). `--html` writes a
+**single-file** report: inline CSS, **no scripts** (the filters are pure CSS), no external resources and no
+timestamp, so a CI artifact opens with a click and two runs diff cleanly.
+
+```bash
+xamlkeys src --html xamlkeys-report.html
+```
+
+The top of the page is what this run could not see, because that decides whether `unused` can be trusted.
 
 ## Auditing what the running app actually looked up
 
@@ -235,7 +247,7 @@ The path is passed after `--`, so a folder named like a flag is still scanned as
 ```yaml
 - run: dotnet tool install -g Cornhsu.XamlKeys
 - run: xamlkeys src --sarif xamlkeys.sarif
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: xamlkeys.sarif
 ```
@@ -247,7 +259,7 @@ Exit codes:
 | 0 | clean |
 | 1 | findings at or above the gate |
 | 2 | usage, config or input error |
-| 3 | result is not trustworthy (nothing found, or too many dictionaries unreadable) |
+| 3 | result is not trustworthy (nothing found, too many dictionaries unreadable, or too many XAML files that fail to parse) |
 
 ## Adopting it on an existing project
 
@@ -305,6 +317,7 @@ is worse than no setting at all.
 vendored copy of a library's themes. Directories outside it are ignored: the tool only reads XAML under the
 root it scans, and the config file is picked up from the repository being scanned, so a path there must not
 be able to reach `\\host\share` or the rest of the machine.
+Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Traditional Chinese).
 
 ## Options
 
@@ -358,7 +371,7 @@ severity and — the part a catalogue usually leaves out — **what happens if y
         the app throws XamlParseException at load; the compiler does not catch it
   XK0003  dangling-dynamic    warn
         no throw: the property falls back to its default, so the screen is wrong but running
-  XK0008  external            info                  (?)
+  XK0008  external            info  (?)
         NOT a problem: the key may come from a dictionary this tool could not read
 ```
 
@@ -376,7 +389,7 @@ a reason a key counts as used without this tool having seen a real lookup.
 With `--config <path>` it prints that file's values. An overridden severity shows **both**:
 
 ```
-  XK0006  unused              fail (default warn)   (?)
+  XK0006  unused              fail (default warn)  (?)
 ```
 
 Printing only the effective one would suggest `unused` always gates; printing only the default would
@@ -448,7 +461,7 @@ with the same shape, which is runtime semantics this tool has no way to observe.
 ## Known limitations
 
 Every one of these was found by running the tool over public projects — 110 of them by now (WPF, WinUI,
-UWP, Uno, Avalonia, .NET MAUI and Xamarin.Forms, about 19,600 XAML files; the list with pinned commits is
+UWP, Uno, Avalonia, .NET MAUI and Xamarin.Forms, about 19,700 XAML files; the list with pinned commits is
 [docs/corpus.tsv](docs/corpus.tsv)) — see [docs/實查歸因-2026-11-14.md](docs/實查歸因-2026-11-14.md).
 
 | Limitation | Effect | What the tool does about it |
@@ -470,7 +483,8 @@ UWP, Uno, Avalonia, .NET MAUI and Xamarin.Forms, about 19,600 XAML files; the li
 [XamlContrast](https://github.com/HSU-YU-MING/cornhsu-xamlcontrast) (WCAG contrast),
 [XamlFit](https://github.com/HSU-YU-MING/cornhsu-xamlfit) (translated text that does not fit) and
 [XamlA11y](https://github.com/HSU-YU-MING/cornhsu-xamla11y) (controls a screen reader cannot name or a keyboard cannot
-reach) read the same XAML, with the same exit codes and action inputs.
+reach) read the same XAML, with the same exit codes and the same core action inputs (`root`, `version`,
+`baseline`, `fail-on`, `min-coverage`, `comment`, `sarif`, `artifact-name` …; each tool adds a few of its own).
 [All four in one job](https://github.com/HSU-YU-MING/cornhsu-xamla11y/blob/main/docs/four-tools.md).
 
 ## License

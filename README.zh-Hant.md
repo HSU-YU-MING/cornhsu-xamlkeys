@@ -3,6 +3,7 @@
 **XAML 資源鍵的靜態作用域稽核。支援 WPF、WinUI、Avalonia 與 .NET MAUI。不開 App、全專案掃、CI 退出碼。**
 
 [![NuGet](https://img.shields.io/nuget/v/Cornhsu.XamlKeys)](https://www.nuget.org/packages/Cornhsu.XamlKeys)
+[![CI](https://github.com/HSU-YU-MING/cornhsu-xamlkeys/actions/workflows/ci.yml/badge.svg)](https://github.com/HSU-YU-MING/cornhsu-xamlkeys/actions)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [English](README.md)
@@ -37,6 +38,18 @@ xamlkeys path/to/your/wpf/project
 
 預設只有 `fail` 會擋建置。`--fail-on warn` 可以把門關緊。
 
+## 它會告訴你那個名字原本大概是什麼
+
+多數懸空與沒人用的鍵是打錯字、或改名改到一半留下的另一半，所以 finding 會點名它看得到的最接近的那個鍵
+（`--lang zh-Hant` 的輸出）：
+
+```
+'InverseBoolToVis' 有定義，但 XAML 與程式碼裡都沒有人引用。有一個名字很像的鍵 'InverseBoolToVisibilityConverter' 被引用 —— 這個是不是改名了？
+```
+
+這個建議刻意很安靜：它只比兩個名字**真正不一樣**的那一段（先拿掉共同的開頭與結尾）。不這樣做的話，
+`Vector.*` 底下的每個鍵看起來都像彼此，而一個錯的建議比沒有建議更糟 —— 它讀起來像答案。
+
 ## 為什麼「合併順序」就是這題的全部
 
 把所有 `x:Key` 找出來是半小時的事。價值在下一步：**哪一份定義會贏。**
@@ -51,6 +64,8 @@ WPF 查找資源的順序是：元素自己的 `Resources` → 沿樹往上每�
 - 「沒人用」取決於誰看得到它
 - 「不存在」取決於你站在哪裡
 
+XamlKeys 把作用域圖建出來，三個問題都從那張圖回答。
+
 ## 它不會叫你刪掉它看不見的東西
 
 這類工具最糟的失敗，是報出「48 個鍵沒人用」，使用者照著刪，然後 App 壞掉。
@@ -61,13 +76,13 @@ WPF 查找資源的順序是：元素自己的 `Resources` → 沿樹往上每�
 - 先放進變數再交給查找的鍵名（`var k = ok ? "Green" : "Red"; ...SetResourceReference(p, k)`）
   → 那個檔裡跟鍵同名的字串都算有人用，而且數量會印出來
 - **函式庫**專案的鍵 → 完全不判（那是它的公開 API）
-- 讀不到的字典太多 → **exit 3**，「結果不可信」
+- 讀不到的字典太多、或解析失敗的 XAML 檔太多 → **exit 3**，「結果不可信」
 
 `exit 3` 是刻意的。「我看不到你的字典」跟「我看過了沒問題」不可以長成同一個綠勾。
 
 ## HTML 報告
 
-主控台在舊專案上就是一面牆（實測 ScreenToGif 1,100 筆）。`--html` 產生一份**單一檔案**的報告：
+主控台在舊專案上就是一面牆（語料裡光 ScreenToGif 一個專案就是 672 筆）。`--html` 產生一份**單一檔案**的報告：
 內嵌 CSS、**沒有 script**（篩選是純 CSS）、沒有外部資源、沒有時間戳，
 CI 的 artifact 直接點開就能看，也 diff 得動。
 
@@ -84,7 +99,7 @@ xamlkeys src --html xamlkeys-report.html
 | 0 | 通過 |
 | 1 | 有達到 gate 的 finding |
 | 2 | 用法、設定或輸入檔錯誤 |
-| 3 | 結果不可信（什麼都沒掃到，或太多字典讀不到） |
+| 3 | 結果不可信（什麼都沒掃到、太多字典讀不到，或太多 XAML 檔解析失敗） |
 
 ## 導入既有專案
 
@@ -214,7 +229,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 ```yaml
 - run: dotnet tool install -g Cornhsu.XamlKeys
 - run: xamlkeys src --sarif xamlkeys.sarif
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: xamlkeys.sarif
 ```
@@ -262,13 +277,12 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --fail-on warn|fail      守門等級（預設：fail）
 --dialect wpf|winui      合併順序的方言（預設：由專案檔判定）
 --min-coverage <0-100>   合併字典至少要有多少比例解析得到（預設 80）
---screen <path>          audit the resource lookups recorded in this screen file
-                         (repeatable: one file per theme; needs --expect-fingerprint
-                         and --expectations)
+--screen <path>          稽核這份畫面檔裡記錄的資源查找
+                         （可重複：一個主題一份；要搭配 --expect-fingerprint
+                         與 --expectations）
 --expect-fingerprint <path>
-                         the independently supplied fingerprint the screen files must match
---expectations <path>    the version-controlled scenario list: which scenario this is and
-                         which controls every recording must contain
+                         另外提供的指紋，畫面檔必須跟它對得上
+--expectations <path>    進版控的情境清單：這是哪個情境、每份紀錄一定要有哪些控制項
 --rules                  印出每一種 finding 的代號、判定與後果
 --exclude <fragment>     略過路徑中含有這段文字的檔案（可重複）
 --only <file|folder>     只報這些（可重複）；不能跟 --write-baseline 併用
@@ -285,6 +299,60 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 
 規則目錄裡的代號、slug、判定與框架名**刻意留英文**：那些是識別字（JSON、SARIF、baseline 的鍵與
 CI 腳本比對的就是它們），而且那幾欄是對齊的，中文是雙寬字、翻了欄就歪了。
+
+### 問它會報什麼
+
+```bash
+xamlkeys --rules --lang zh-Hant
+```
+
+不用給路徑，什麼都不分析。列出每一種 finding 的 MSBuild 代號、JSON slug、預設分級，以及目錄通常會漏掉的那一欄
+—— **不理它會怎樣**：
+
+```
+  XK0001  dangling-static     fail
+        App 一載入就丟 XamlParseException；編譯器不會擋
+  XK0003  dangling-dynamic    warn
+        不丟例外：那個屬性退回自己的預設值，所以畫面是錯的、但 App 跑得起來
+```
+
+後果寫在那裡，是因為你真正在做的決定是「這該不該擋 CI」，而那取決於後果，不是定義。
+
+`(?)` 標的是**可能是這支工具自己看得不夠**的那幾種 —— `out-of-scope`（這裡的作用域是靜態近似）、
+`unused` 與 `external`。它的意思不是「可以忽略」，是「怪程式碼之前先確認這支工具的視野」。
+
+目錄接著印出**信任門檻**：合併字典的邊至少要有多少比例解析得到，否則這一跑 exit 3；以及摘要裡一律會計數的
+三條放寬的路 —— 每一條都是「這個鍵算有人用，而這支工具沒看到真的查找」。
+
+加 `--config <path>` 時印的是那個檔的值。被覆寫的分級**兩個都印**：
+
+```
+  XK0006  unused              fail (default warn)  (?)
+```
+
+只印生效的那個，會讓人以為 `unused` 一向會擋；只印預設的，目錄就跟這一跑實際套用的門對不上。
+
+任何分析用的輸入都是拒收、不是忽略：`xamlkeys --rules --json r.json` 是 exit 2。
+
+### 縮小報告範圍
+
+`--only <file|folder>`（可重複）只報你點名的那些。它跟 `--exclude` 不同：`--exclude` 讓那些路徑整個不進掃描；
+`--only` 照樣分析**整個專案** —— 字典、鍵的定義處與引用處散在整個專案裡，只分析一個檔會把它裡面每個鍵都報成懸空。
+
+所以在 `--only` 的一跑裡，兩種數字的意思不一樣，工具會在 stderr 講出來：
+
+- **finding** 只來自你點名的那些；
+- **計數與覆蓋率維持整個專案**，因為合併字典的覆蓋率是 exit 3 那道門。把分母縮到一個資料夾，那道門就什麼都沒守
+  —— 而它守的是「工具其實沒看懂這個專案」。
+
+有兩種組合刻意擋掉或不算：
+
+- `--only` 搭 `--write-baseline` **直接拒收**。baseline 是進版控的檔；從一次部分執行寫出來的 baseline
+  會忘掉其他地方的債，下一次完整執行就把那些全部當成新的報出來。
+- `--only` 搭 `--baseline --stale` **不列**已經不再出現的項目。finding 縮到一個資料夾之後，baseline 裡其他地方的
+  每一條看起來都像不再出現，而那段訊息會叫你收緊棘輪 —— 照做就把真實的債刪掉了。它會改印一句為什麼不列。
+
+對不到任何檔案的 `--only` 值是 **exit 2**：打錯字不能變成一次沒有 finding 的綠燈。
 
 ## 它讀哪些框架
 
@@ -343,7 +411,8 @@ xamlkeys --rules      # 框架那一節就在裡面，跟「它找什麼」放�
 [XamlContrast](https://github.com/HSU-YU-MING/cornhsu-xamlcontrast)（WCAG 對比度）、
 [XamlFit](https://github.com/HSU-YU-MING/cornhsu-xamlfit)（翻譯後放不放得下）、
 [XamlA11y](https://github.com/HSU-YU-MING/cornhsu-xamla11y)（螢幕閱讀器念不念得出來、鍵盤到不到得了）
-讀的是同一份 XAML，退出碼與 Action 輸入都一樣。
+讀的是同一份 XAML，退出碼一樣，Action 的核心輸入（`root`、`version`、`baseline`、`fail-on`、`min-coverage`、
+`comment`、`sarif`、`artifact-name` …）也一樣，各自再多幾個自己的。
 [四支放在同一個 job](https://github.com/HSU-YU-MING/cornhsu-xamla11y/blob/main/docs/four-tools.md)（英文）。
 
 ## 授權
