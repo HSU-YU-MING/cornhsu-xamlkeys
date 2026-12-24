@@ -119,9 +119,10 @@ public class OnlyFilterTests
         Assert.Equal(7, r.XamlFiles);
     }
 
-    [Fact] // ⚠ unusedDefinitions 不是計數器，是「這些 unused finding 涵蓋幾個定義」—— 跟著 finding 縮。
-           //   2026-12-24 稽核：以前不縮，於是 --only 一個沒有 unused 的資料夾也會印
-           //   「the 0 unused finding(s) cover 22 definition(s)」，summary.unusedDefinitions 也是全專案的
+    // ⚠ unusedDefinitions 不是計數器，是「這些 unused finding 涵蓋幾個定義」—— 跟著 finding 縮。
+    //   2026-12-24 稽核：以前不縮，於是 --only 一個沒有 unused 的資料夾也會印
+    //   「the 0 unused finding(s) cover 22 definition(s)」，summary.unusedDefinitions 也是全專案的
+    [Fact]
     public void Unused_definitions_follow_the_unused_findings_that_were_kept()
     {
         var r = Core.Analyzer.Run(TestPaths.Demo, new Core.Config());

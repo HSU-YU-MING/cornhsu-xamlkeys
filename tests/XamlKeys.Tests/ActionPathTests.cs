@@ -145,22 +145,13 @@ public class ActionPathTests
 
                 """.Replace("\r\n", "\n") + Script("Install XamlKeys"));
 
-            var psi = new ProcessStartInfo(BashPath())
+            var (exit, output) = RunInstallStep(Unix(script), workspace, new()
             {
-                WorkingDirectory = workspace,   // composite step 的預設：workspace
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            foreach (var a in new[] { "--noprofile", "--norc", "-eo", "pipefail", Unix(script) }) psi.ArgumentList.Add(a);
-            psi.Environment["RUNNER_TEMP"] = Unix(runnerTemp);
-            psi.Environment["GITHUB_PATH"] = Unix(Path.Combine(temp, "github-path"));
-            psi.Environment["XK_VERSION"] = "1.2.3";
-            using var p = Process.Start(psi)!;
-            var output = p.StandardOutput.ReadToEndAsync();
-            var error = p.StandardError.ReadToEndAsync();
-            Assert.True(p.WaitForExit(30_000), "bash did not finish within 30 seconds");
-            Assert.True(p.ExitCode == 0, output.Result + error.Result);
+                ["RUNNER_TEMP"] = Unix(runnerTemp),
+                ["GITHUB_PATH"] = Unix(Path.Combine(temp, "github-path")),
+                ["XK_VERSION"] = "1.2.3",
+            });
+            Assert.True(exit == 0, output);
 
             var cwd = File.ReadAllText(Path.Combine(runnerTemp, "dotnet-cwd")).Trim();
             var listing = File.ReadAllText(Path.Combine(runnerTemp, "dotnet-cwd-listing")).Trim();
@@ -172,6 +163,25 @@ public class ActionPathTests
         {
             try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
         }
+    }
+
+    /// <summary>用 bash 跑一份腳本（工作目錄 = <paramref name="workingDirectory"/>，即 composite step 的預設 workspace）。</summary>
+    private static (int Exit, string Output) RunInstallStep(string script, string workingDirectory, Dictionary<string, string> env)
+    {
+        var psi = new ProcessStartInfo(BashPath())
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var a in new[] { "--noprofile", "--norc", "-eo", "pipefail", script }) psi.ArgumentList.Add(a);
+        foreach (var (k, v) in env) psi.Environment[k] = v;
+        using var p = Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEndAsync();
+        Assert.True(p.WaitForExit(30_000), "bash did not finish within 30 seconds");
+        return (p.ExitCode, output.Result + error.Result);
     }
 
     /// <summary>step 的 `run: |` 內容（去掉 8 格縮排）。</summary>

@@ -43,15 +43,9 @@ public class VerifyScriptTests
             var stale = Path.Combine(outDir, first + ".json");
             File.WriteAllText(stale, """{"exitCode":0}""");
 
-            var psi = new System.Diagnostics.ProcessStartInfo(bash) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var a in new[] { "--noprofile", "--norc", Unix(Path.Combine(TestPaths.RepoRoot, "scripts", "corpus-run.sh")),
-                                      "false", Unix(Path.Combine(temp, "clones")), Unix(outDir), "no-such-project-in-the-corpus" })
-                psi.ArgumentList.Add(a);
-            using var p = System.Diagnostics.Process.Start(psi)!;
-            var output = p.StandardOutput.ReadToEndAsync();
-            var error = p.StandardError.ReadToEndAsync();
-            Assert.True(p.WaitForExit(60_000), "corpus-run.sh did not finish within 60 seconds");
-            Assert.True(p.ExitCode == 0, output.Result + error.Result);
+            var (exit, output) = RunProcess(bash, "--noprofile", "--norc", Unix(Path.Combine(TestPaths.RepoRoot, "scripts", "corpus-run.sh")),
+                                            "false", Unix(Path.Combine(temp, "clones")), Unix(outDir), "no-such-project-in-the-corpus");
+            Assert.True(exit == 0, output);
 
             Assert.False(File.Exists(stale), $"the stale report of '{first}' was left for corpus-compare to read");
         }
@@ -61,6 +55,18 @@ public class VerifyScriptTests
         }
 
         static string Unix(string path) => path.Replace('\\', '/');
+    }
+
+    /// <summary>跑一個行程、等它結束（60 秒），回傳退出碼與 stdout＋stderr。</summary>
+    private static (int Exit, string Output) RunProcess(string file, params string[] args)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(file) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEndAsync();
+        Assert.True(p.WaitForExit(60_000), $"{Path.GetFileName(file)} did not finish within 60 seconds");
+        return (p.ExitCode, output.Result + error.Result);
     }
 
     /// <summary>bash：Linux/macOS 用 PATH 上的；Windows 用 Git Bash（同 ActionPathTests，避開 System32 的 WSL 啟動器）。找不到回 null，呼叫端丟例外（不安靜地跳過）。</summary>

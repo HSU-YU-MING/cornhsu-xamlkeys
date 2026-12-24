@@ -300,8 +300,9 @@ public class CliExitPathTests : IDisposable
         Assert.False(File.Exists(md), "the Markdown report was written although the run ended with exit 2");
     }
 
-    [WindowsFact] // 拿不到寫入權（另一個程式開著那個檔）的那一條：只在檢查之後、寫的時候才知道。
-                  // Windows 才擋得住（Linux 的 FileShare 只是建議）；CI 有 windows job
+    // 拿不到寫入權（另一個程式開著那個檔）的那一條：只在檢查之後、寫的時候才知道。
+    // Windows 才擋得住（Linux 的 FileShare 只是建議）；CI 有 windows job
+    [WindowsFact]
     public void A_report_that_is_locked_at_write_time_takes_the_others_with_it()
     {
         var json = Path.Combine(Dir(), "r.json");
