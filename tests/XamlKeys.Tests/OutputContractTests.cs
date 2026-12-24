@@ -20,7 +20,7 @@ public class OutputContractTests
         AssertAscii(console.ToString(), "console");
 
         var msbuild = new StringWriter();
-        Report.WriteMsBuild(msbuild, r);
+        Report.WriteMsBuild(msbuild, r, exitCode: 3);   // 3：連「不可信」那一行一起過檢查
         AssertAscii(msbuild.ToString(), "msbuild");
 
         AssertAscii(Report.ToJson(r, "0.0.0-test", 0), "json");
@@ -91,7 +91,7 @@ public class OutputContractTests
     public void MsBuild_lines_carry_file_line_level_and_rule_id()
     {
         var w = new StringWriter();
-        Report.WriteMsBuild(w, Demo());
+        Report.WriteMsBuild(w, Demo(), exitCode: 1);
 
         var line = w.ToString().Split('\n').First(l => l.Contains("XK0001"));
         Assert.Matches(@"^.+\(\d+\): error XK0001: .+$", line.Trim());

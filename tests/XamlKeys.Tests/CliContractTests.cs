@@ -238,6 +238,7 @@ public class CliContractTests : IDisposable
         try
         {
             var html = Path.Combine(dir.FullName, "out", "report.html");
+            Directory.CreateDirectory(Path.GetDirectoryName(html)!);   // 不替人建資料夾（2026-12-24 起）
             Run("--min-coverage", "0", "--html", html, TestPaths.Demo);
 
             Assert.True(File.Exists(html));
@@ -338,12 +339,15 @@ public class CliContractTests : IDisposable
         var dir = Directory.CreateTempSubdirectory("xamlkeys-cli3");
         try
         {
+            // ⚠ 0.6.0 以前這條釘的是「資料夾不存在就替人建」。2026-12-24 起改成 exit 2、不建（四件套一致），
+            //   那一半移到 CliExitPathTests.An_output_folder_that_does_not_exist_is_exit_two_and_is_not_created
             var json = Path.Combine(dir.FullName, "nested", "r.json");
             var sarif = Path.Combine(dir.FullName, "r.sarif");
+            Directory.CreateDirectory(Path.GetDirectoryName(json)!);
 
             Run("--min-coverage", "0", "--json", json, "--sarif", sarif, TestPaths.Demo);
 
-            Assert.True(File.Exists(json), "the tool should create missing output directories");
+            Assert.True(File.Exists(json));
             Assert.True(File.Exists(sarif));
         }
         finally { dir.Delete(true); }
@@ -692,8 +696,9 @@ public class CliContractTests : IDisposable
         var bl = Path.Combine(dir.FullName, "b.json");
 
         // 先凍一份完整的 baseline，再用 --only 跑一次
-        // ⚠ 不要斷言退出碼：示範專案的合併字典解析率低於下限，--write-baseline 照樣 exit 3
-        Run(TestPaths.Demo, "--write-baseline", bl);
+        // ⚠ --min-coverage 0：示範專案的合併字典解析率低於預設下限，而結果不可信時 --write-baseline
+        //   不寫檔（2026-12-24 起；以前照寫、照樣 exit 3）
+        Run(TestPaths.Demo, "--min-coverage", "0", "--write-baseline", bl);
         Assert.True(File.Exists(bl));
 
         var (_, outText, err) = Run(TestPaths.Demo, "--baseline", bl, "--only", "Views", "--stale");

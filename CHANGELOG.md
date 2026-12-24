@@ -23,6 +23,18 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 - **`--rules` 只收 `--config` 與 `--lang`。** `--min-coverage`、`--fail-on`、`--dialect`、`--include-tests`、
   `--show-info`、`--expect-fingerprint`、`--expectations` 以前被靜靜忽略（exit 0），現在是 exit 2
   （四件套一致）。想在目錄裡看別的門檻，用 `--config`。
+- **結果不可信（exit 3）時 `--write-baseline` 不再寫檔**，改印 `baseline not written`（四件套一致）。
+  以前照寫、然後 exit 3 —— 把「工具沒看到」凍成「沒有債」，下一次每一筆都被當成新的。
+  CI 上如果你靠 exit 3 那一次產 baseline，先讓結果可信（或明寫 `--min-coverage`）再產。
+- **輸出路徑的資料夾不存在是 exit 2，不再替你建**（`--json`、`--sarif`、`--html`、`--md`、`--write-baseline`；
+  四件套一致）。`--json out/r.json` 而 `out/` 不存在的話，先建好資料夾。檢查在分析之前，所以很快就失敗。
+- **報告檔全部一起寫、或一份都不寫。** 任何一份拿不到寫入權（唯讀、被別的程式開著）就 exit 2、
+  其他的也不寫。以前前面的 JSON 已經落地（記著 `exitCode: 1`），行程卻是 exit 2。
+- **`--msbuild`：error／warning 跟著 gate 走**（`--fail-on warn` 擋下的 warn 級是 error），寫 baseline 的那一次
+  沒有 error，exit 3 時最後多一行 `XamlKeys : error XK0100: the result is not trustworthy (exit 3)`
+  （另外三支的 XC0003／XF0003／XA0003；這支的 XK0003 早就是 dangling-dynamic，所以挑了 `XK00xx` 之外的號碼）。
+  在 VS 錯誤清單或建置 log 上 match 診斷的，要認得這一行。
+- **`--exclude ""`（與只有空白的值）是 exit 2**（四件套一致）。比對是「路徑含有這段」，空字串會排除整個專案。
 
 ### Fixed
 
@@ -47,6 +59,9 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 - **中文的 `--rules` 印出字面的 Markdown `**`**（主控台不是 Markdown）。改用「」強調。
 - **`--help`、`--rules` 把 exit 3 講得太窄**：漏了「XAML 檔讀不進來的太多」那一道（同一個 `--min-coverage`）。
   `--help`、`--rules`、兩份 README 的選項說明與 Action 的 `min-coverage` 說明都補上了。
+- **JSON 報告記著 `exitCode: 1`，行程卻是 exit 2**（後面的 `--sarif`／`--html`／`--md` 寫不出去時）。見上面 Upgrading；
+  `docs/report.schema.json` 的 `exitCode` 現在寫明只會是 0、1、3。
+- **`--msbuild` 在 exit 3 時一行「不可信」都沒有，而且在判定退出碼之前就印**，VS 的錯誤清單是乾淨的。見上面 Upgrading。
 
 ## [0.6.0] - 2026-12-17
 

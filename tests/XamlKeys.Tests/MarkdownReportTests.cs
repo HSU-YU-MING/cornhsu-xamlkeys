@@ -362,6 +362,7 @@ public class MarkdownReportTests : IDisposable
     public void The_cli_writes_the_markdown_where_asked_and_its_verdict_matches_the_exit_code()
     {
         var md = Path.Combine(_dir.FullName, "out", "report.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(md)!);   // 不替人建資料夾（2026-12-24 起）
 
         var (exit, _, _) = RunCli("--min-coverage", "0", "--md", md, TestPaths.Demo);
         Assert.Equal(1, exit);

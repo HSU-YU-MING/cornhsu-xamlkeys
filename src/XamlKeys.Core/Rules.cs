@@ -194,7 +194,10 @@ public static class Rules
             "  <!-- xamlkeys-ignore: BrandBlue is read by the plugin host -->",
             "  <!-- xamlkeys-ignore: BrandBlue 是外掛主程式在讀的 -->"));
         Para(lang.T(
-            "With --msbuild the ids above go to the Visual Studio Error List.",
-            "加 --msbuild 的話，上面那些代號會進 Visual Studio 的錯誤清單。"), indent: "");
+            "With --msbuild the ids above go to the Visual Studio Error List: error when the gate\n"
+            + "stops them, warning when it does not, and one more error, XK0100, when the result is\n"
+            + "not trustworthy (exit 3).",
+            "加 --msbuild 的話，上面那些代號會進 Visual Studio 的錯誤清單：gate 擋的是 error、\n"
+            + "不擋的是 warning；結果不能信（exit 3）時再多一筆 error XK0100。"), indent: "");
     }
 }

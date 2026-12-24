@@ -99,7 +99,7 @@ xamlkeys src --html xamlkeys-report.html
 | 0 | 通過 |
 | 1 | 有達到 gate 的 finding |
 | 2 | 用法、設定或輸入檔錯誤 |
-| 3 | 結果不可信（什麼都沒掃到、太多字典讀不到，或太多 XAML 檔解析失敗） |
+| 3 | 結果不可信（什麼都沒掃到、太多字典讀不到，或太多 XAML 檔解析失敗）。加 `--msbuild` 時多一行 `error XK0100` |
 
 ## 導入既有專案
 
@@ -119,6 +119,10 @@ xamlkeys src --baseline xamlkeys-baseline.json --write-baseline xamlkeys-baselin
 ```
 
 baseline 的比對鍵**刻意不含行號** —— 否則一次格式化就讓整份失效。
+
+結果不可信（exit 3）的那一跑**不寫 baseline**：會印 `baseline not written`，檔案維持原樣。
+把「工具沒看到」凍成「沒有債」的話，下一次每一筆都會被當成新的。報告檔（`--json`、`--sarif`、`--html`、`--md`、
+`--write-baseline`）是全部一起寫、或一份都不寫；資料夾不存在是 exit 2，不會替你建。
 
 要豁免單一個鍵（理由必填，而且被壓掉的項目會計入 summary）。標記與元素之間可以隔別的註解，
 不能隔別的元素或文字。沒寫理由、或停在文字、被註解掉的元素前面的標記沒有作用，而且會列出來：
@@ -270,6 +274,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --lang en|zh-Hant        主控台、Markdown 與 HTML 的語言（預設 en）。
                          JSON、SARIF 與 MSBuild 的輸出一律英文：那是給程式讀的
 --msbuild                另外印出 MSBuild 診斷，給 VS 的錯誤清單用
+                         （error = gate 擋的、warning = 不擋的、XK0100 = 結果不能信）
 --config <path>          設定檔（預設：<path> 裡的 xamlkeys.config.json）
 --baseline <path>        只回報不在這份 baseline 裡的 finding
 --write-baseline <path>  把目前的 finding 寫成 baseline

@@ -73,7 +73,7 @@ public class HostileInputTests : IDisposable
         var console = new StringWriter();
         Report.WriteConsole(console, r, showInfo: true);
         var msbuild = new StringWriter();
-        Report.WriteMsBuild(msbuild, r);
+        Report.WriteMsBuild(msbuild, r, exitCode: 1);   // 1：下面要一筆 finding 一行地數（3 會多一行 XK0100）
 
         foreach (var line in (console.ToString() + msbuild).Split('\n'))
         {

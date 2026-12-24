@@ -96,6 +96,13 @@ for (var i = 0; i < args.Length; i++)
 
         case "--exclude":
             if (Value(args, ref i, "--exclude") is not { } ex) return 2;
+            // ⚠ 比對是「路徑含有這段」：空字串含在每一個路徑裡（整個專案被排除），空白含在每一個帶空格的路徑裡
+            //   —— 一個看不見的值把稽核範圍縮掉。四件套一致：exit 2（2026-12-24 稽核）。
+            if (string.IsNullOrWhiteSpace(ex))
+            {
+                Console.Error.WriteLine("--exclude takes a non-empty path fragment (an empty one would match every path)");
+                return 2;
+            }
             excludes.Add(ex); break;
 
         // --rules（四件套對齊）：印規則目錄就走。刻意是旗標不是子指令 ——
@@ -342,6 +349,20 @@ if (onlys.Count > 0 && writeBaselinePath is not null)
     return 2;
 }
 
+// 輸出路徑先檢查，在分析之前：分析大專案要好一陣子，跑完才說「寫不出去」很糟。
+// ⚠ 資料夾不存在是 exit 2，**不替人建**（四件套一致，XamlFit 坑 46）：路徑寫錯時安靜地生一個資料夾，
+//   報告落在沒人去看的地方，比報錯更難查。0.6.0 以前這裡會 Directory.CreateDirectory。
+foreach (var (flag, path) in new (string, string?)[]
+         {
+             ("--json", jsonPath), ("--sarif", sarifPath), ("--html", htmlPath), ("--md", mdPath),
+             ("--write-baseline", writeBaselinePath),
+         })
+{
+    if (path is null || OutputProblem(path) is not { } problem) continue;
+    Console.Error.WriteLine($"cannot write {(flag == "--write-baseline" ? "baseline " : "")}'{Report.OneLine(path)}' ({flag}): {problem}");
+    return 2;
+}
+
 var result = Analyzer.Run(root, config);
 var version = ToolVersion();
 
@@ -392,36 +413,44 @@ if (baselinePath is not null)
     }
 }
 
-if (writeBaselinePath is not null)
+// 退出碼先算好（純函式，不印東西）：Markdown 的 PASS／FAIL 要跟真的退出碼一致，不能各說各話，
+// 而 JSON 報告也要帶著它 —— 以前只有 Markdown 拿得到，JSON 的消費端（語料比對）只好另外
+// 寫一個 .exit 檔，那個檔在這一輪跑掛掉時會留著上一輪的值，然後比對說「沒有差異」。
+// ⚠ 一定要在寫 baseline **之前**算（2026-12-24 稽核）：以前 baseline 先寫、之後才判定，
+//   不可信的結果照樣被凍成 baseline —— 「工具沒看到」變成「沒有債」，之後每一筆都會被當成新的。
+var exit = DecideExit(result, writeBaselinePath is not null);
+
+// ⚠ 全部的輸出一起寫：先把每一個目標都打開（拿到寫入權），全部拿到了才寫。任何一個拿不到就一份都不寫 ——
+//   以前是一份一份寫，後面的 --sarif 寫不出去時，前面的 JSON 已經記著 exitCode 1 落地了，而行程是 exit 2
+//   （2026-12-24 稽核）。報告裡的退出碼跟行程的退出碼各說各話，語料比對就是假的。
+//   不用「暫存檔再改名」：那樣在改名那一步失敗時，前面已經換上去的檔一樣收不回來；先拿寫入權擋得住實際會遇到的
+//   幾種（唯讀、被別的程式開著、權限），而且不會在使用者的資料夾留下暫存檔。拿到之後才失敗的（磁碟滿）不在這裡擋。
+var outputs = new List<(string Label, string Path, Func<string> Content)>();
+if (writeBaselinePath is not null && exit != 3)
+    outputs.Add(("baseline", writeBaselinePath, () => Baseline.FromFindings(allFindings).ToJson(version)));
+if (jsonPath is not null) outputs.Add(("json", jsonPath, () => Report.ToJson(result, version, exit)));
+if (sarifPath is not null) outputs.Add(("sarif", sarifPath, () => ReportSarif.ToSarif(result, version)));
+if (htmlPath is not null) outputs.Add(("html", htmlPath, () => ReportHtml.ToHtml(result, version, lang)));
+if (mdPath is not null) outputs.Add(("md", mdPath, () => ReportMarkdown.ToMarkdown(result, version, exit, lang)));
+if (!WriteAll(outputs)) return 2;
+
+if (writeBaselinePath is not null && exit == 3)
 {
-    try
-    {
-        File.WriteAllText(writeBaselinePath, Baseline.FromFindings(allFindings).ToJson(version));
-        // 收緊（--baseline b --write-baseline b）時講出丟掉了幾條 —— 那才是這次動作的結果
-        var dropped = baseline?.Stale(allFindings).Count() ?? 0;
-        Console.WriteLine($"wrote baseline with {allFindings.Count} entr(ies) to {writeBaselinePath}" +
-                          (dropped > 0 ? $" ({dropped} entr(ies) that no longer occur were dropped)" : ""));
-    }
-    catch (IOException ex)
-    {
-        Console.Error.WriteLine($"cannot write baseline: {ex.Message}");
-        return 2;
-    }
+    // 理由印在最後一行（下面），這裡只講「沒寫」—— 不講的話使用者會以為 baseline 已經更新了
+    Console.Error.WriteLine($"baseline not written: the result is not trustworthy, so {Report.OneLine(writeBaselinePath)} was left as it was");
+}
+else if (writeBaselinePath is not null)
+{
+    // 收緊（--baseline b --write-baseline b）時講出丟掉了幾條 —— 那才是這次動作的結果
+    var dropped = baseline?.Stale(allFindings).Count() ?? 0;
+    Console.WriteLine($"wrote baseline with {allFindings.Count} entr(ies) to {Report.OneLine(writeBaselinePath)}" +
+                      (dropped > 0 ? $" ({dropped} entr(ies) that no longer occur were dropped)" : ""));
 }
 
 Report.WriteConsole(Console.Out, result, showInfo, lang);
 
-if (msbuild) Report.WriteMsBuild(Console.Out, result);
-
-// 退出碼先算好（純函式，不印東西）：Markdown 的 PASS／FAIL 要跟真的退出碼一致，不能各說各話，
-// 而 JSON 報告也要帶著它 —— 以前只有 Markdown 拿得到，JSON 的消費端（語料比對）只好另外
-// 寫一個 .exit 檔，那個檔在這一輪跑掛掉時會留著上一輪的值，然後比對說「沒有差異」。
-var exit = DecideExit(result, writeBaselinePath is not null);
-
-if (jsonPath is not null && !TryWrite(jsonPath, Report.ToJson(result, version, exit))) return 2;
-if (sarifPath is not null && !TryWrite(sarifPath, ReportSarif.ToSarif(result, version))) return 2;
-if (htmlPath is not null && !TryWrite(htmlPath, ReportHtml.ToHtml(result, version, lang))) return 2;
-if (mdPath is not null && !TryWrite(mdPath, ReportMarkdown.ToMarkdown(result, version, exit, lang))) return 2;
+// --msbuild：判定之後才印 —— 哪一筆是 error 要看 gate 與這次是不是在寫 baseline，exit 3 還要多一行（XK0100）
+if (msbuild) Report.WriteMsBuild(Console.Out, result, exit, writeBaselinePath is not null);
 
 // 棘輪只有在會「收緊」的時候才有意義。債還掉了卻沒人去縮 baseline,
 // 那份清單就會一直把將來的新債一起蓋住 —— 所以即使沒下 --stale 也要提一句。
@@ -479,19 +508,75 @@ static int DecideExit(AnalysisResult r, bool wroteBaseline)
     return offending > 0 ? 1 : 0;
 }
 
-static bool TryWrite(string path, string content)
+/// <summary>輸出路徑寫不進去的明顯原因（資料夾不存在、路徑本身是資料夾、不是合法路徑）；沒有就是 null。</summary>
+static string? OutputProblem(string path)
 {
+    string full;
+    try { full = Path.GetFullPath(path); }
+    catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+    { return "not a valid path"; }
+
+    if (Directory.Exists(full)) return "it is a folder, not a file";
+    var dir = Path.GetDirectoryName(full);
+    if (string.IsNullOrEmpty(dir) || Directory.Exists(dir)) return null;
+    return File.Exists(dir)
+        ? $"'{Report.OneLine(dir)}' is a file, not a folder"
+        : $"the folder '{Report.OneLine(dir)}' does not exist (it is not created for you)";
+}
+
+/// <summary>
+/// 全部寫，或一份都不寫：先把每一個目標打開（不截斷），全部拿到了才清空、寫入。
+/// 任何一個打不開就把已經拿到的放掉、把這一次新建出來的空檔刪掉，回 false（呼叫端 exit 2）。
+/// </summary>
+static bool WriteAll(List<(string Label, string Path, Func<string> Content)> outputs)
+{
+    var opened = new List<(FileStream Stream, string Path, bool Created, Func<string> Content)>();
     try
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (dir is { Length: > 0 }) Directory.CreateDirectory(dir);
-        File.WriteAllText(path, content);
+        foreach (var (label, path, content) in outputs)
+        {
+            var existed = File.Exists(path);
+            try
+            {
+                opened.Add((new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None),
+                            path, !existed, content));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+            {
+                Console.Error.WriteLine($"cannot write {(label == "baseline" ? "baseline " : "")}'{Report.OneLine(path)}': " +
+                                        Report.OneLine(ex.Message));
+                foreach (var o in opened)
+                {
+                    o.Stream.Dispose();
+                    if (o.Created) TryDelete(o.Path);
+                }
+                opened.Clear();
+                return false;
+            }
+        }
+
+        foreach (var o in opened)
+        {
+            var bytes = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(o.Content());
+            o.Stream.SetLength(0);
+            o.Stream.Write(bytes);
+        }
         return true;
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
-        Console.Error.WriteLine($"cannot write '{path}': {ex.Message}");
+        // 拿到寫入權之後才失敗（磁碟滿）：照樣 exit 2，訊息講出來
+        Console.Error.WriteLine($"cannot write the reports: {Report.OneLine(ex.Message)}");
         return false;
+    }
+    finally
+    {
+        foreach (var o in opened) o.Stream.Dispose();
+    }
+
+    static void TryDelete(string path)
+    {
+        try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
 
@@ -539,6 +624,7 @@ static void PrintUsage(TextWriter o)
           --lang en|zh-Hant        language of the console, Markdown and HTML (default: en).
                                    JSON, SARIF and MSBuild output stay English: they are read by programs
           --msbuild                also print MSBuild diagnostics for the VS error list
+                                   (error = gated, warning = not gated, XK0100 = not trustworthy)
           --config <path>          config file (default: xamlkeys.config.json in <path>)
           --baseline <path>        only report findings that are not in this baseline
           --write-baseline <path>  write the current findings as a baseline

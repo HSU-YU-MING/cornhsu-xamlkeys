@@ -259,7 +259,7 @@ Exit codes:
 | 0 | clean |
 | 1 | findings at or above the gate |
 | 2 | usage, config or input error |
-| 3 | result is not trustworthy (nothing found, too many dictionaries unreadable, or too many XAML files that fail to parse) |
+| 3 | result is not trustworthy (nothing found, too many dictionaries unreadable, or too many XAML files that fail to parse). With `--msbuild` it adds `error XK0100` |
 
 ## Adopting it on an existing project
 
@@ -280,6 +280,12 @@ xamlkeys src --baseline xamlkeys-baseline.json --write-baseline xamlkeys-baselin
 
 Baseline entries deliberately **do not contain line numbers** — one reformat would otherwise
 invalidate the whole file.
+
+A run whose result is not trustworthy (exit 3) **does not write the baseline**: it says
+`baseline not written` and leaves the file as it was. Freezing "the tool could not see" as "there is no debt"
+would make every finding look new the next time. The report files (`--json`, `--sarif`, `--html`, `--md`,
+`--write-baseline`) are written all together or not at all, and a folder that does not exist is exit 2 —
+it is not created for you.
 
 To exempt a single key, with a reason (the reason is required, and suppressed items are counted). Other comments
 may sit between the marker and its element; another element or text may not. A marker without a reason, or in front of
@@ -329,6 +335,7 @@ Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Tr
 --lang en|zh-Hant        language of the console, Markdown and HTML (default: en).
                          JSON, SARIF and MSBuild output stay English: they are read by programs
 --msbuild                also print MSBuild diagnostics for the VS error list
+                         (error = gated, warning = not gated, XK0100 = not trustworthy)
 --config <path>          config file (default: xamlkeys.config.json in <path>)
 --baseline <path>        only report findings that are not in this baseline
 --write-baseline <path>  write the current findings as a baseline
