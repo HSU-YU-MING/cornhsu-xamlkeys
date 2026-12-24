@@ -41,6 +41,9 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 - **Action 在 `$RUNNER_TEMP` 底下的空資料夾裡安裝工具，不再讀 repo 裡的 `nuget.config`。** 靠 repo 的 `nuget.config`
   指到私有來源裝工具的，改放到 runner 的使用者層級 NuGet 設定（`~/.nuget/NuGet/NuGet.Config`、
   `%APPDATA%\NuGet\NuGet.Config`）。理由見下面 Security。
+- **設定檔 `externalDictionaries` 的路徑是網路或裝置路徑時是 exit 2**（開頭是分隔符、第二個字是分隔符或 `?`：
+  `\\host\share`、`//host/share`、`\\?\UNC\…`、`\\.\…`、`\??\…`；四件套同一條規則）。以前這些被忽略（維持 external）——
+  也從來沒碰到網路：組合後的完整路徑在任何檔案系統呼叫之前就被「只收掃描根底下」那道白名單擋掉，這一點沒變。
 - **`--exclude ""`（與只有空白的值）是 exit 2**（四件套一致）。比對是「路徑含有這段」，空字串會排除整個專案。
 
 ### Fixed

@@ -37,6 +37,11 @@ public sealed class Config
     /// <summary>外部字典的補路徑：組件名 → 目錄。指得到就解析進來，精度升級。</summary>
     public Dictionary<string, string> ExternalDictionaries { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>開頭是分隔符、第二個字是分隔符或 <c>?</c>：UNC（<c>\\host</c>、<c>//host</c>）與裝置路徑
+    /// （<c>\\?\</c>、<c>\\.\</c>、<c>\??\</c>）。兩種分隔符在每個平台都算 —— 寧可在 Linux 上多擋一個沒人會寫的值。</summary>
+    internal static bool LooksLikeNetworkOrDevicePath(string path) =>
+        path.Length >= 2 && (path[0] is '\\' or '/') && (path[1] is '\\' or '/' or '?');
+
     /// <summary>主題檔對應：把特定檔案標成深／淺側。</summary>
     public List<string> DarkFiles { get; } = [];
     public List<string> LightFiles { get; } = [];
@@ -140,6 +145,13 @@ public sealed class Config
                             var p = pp.GetString();
                             if (string.IsNullOrWhiteSpace(asm) || string.IsNullOrWhiteSpace(p))
                                 throw new ConfigException("each externalDictionaries entry needs 'assembly' and 'path'");
+                            // ⚠ 網路或裝置路徑直接拒收（exit 2；2026-12-24，四件套同一條規則）：設定檔可以是被掃的 PR 帶來的。
+                            //   開頭是分隔符、第二個字是分隔符或 ? —— \\host\share、//host/share、\\?\UNC\…、\\.\…、\??\UNC\…
+                            //   只看「開頭兩個分隔符」的話後兩種會漏掉。組合後的完整路徑另外由 SourceResolver 的
+                            //   「只收掃描根底下」那道白名單再擋一次（它在任何檔案系統呼叫之前）。
+                            if (LooksLikeNetworkOrDevicePath(p))
+                                throw new ConfigException(
+                                    $"externalDictionaries path for '{asm}' is a network or device path; only folders under the scanned root are used");
                             cfg.ExternalDictionaries[asm] = p;
                         }
                         break;

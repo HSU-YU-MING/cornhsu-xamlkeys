@@ -227,6 +227,8 @@ public class HostileInputTests : IDisposable
     [Theory]
     [InlineData(@"\\evil-host\share\Theme.xaml")]
     [InlineData(@"\\?\UNC\evil-host\share\Theme.xaml")]
+    [InlineData(@"\??\UNC\evil-host\share\Theme.xaml")]   // 只看「開頭兩個分隔符」會漏掉這兩種（2026-12-24 四件套規則）
+    [InlineData(@"\\.\UNC\evil-host\share\Theme.xaml")]
     [InlineData(@"//evil-host/share/Theme.xaml")]
     [InlineData(@"C:\Windows\System32\drivers\etc\Theme.xaml")]
     [InlineData(@"..\..\..\outside\Theme.xaml")]
@@ -251,6 +253,9 @@ public class HostileInputTests : IDisposable
 
     [Theory]
     [InlineData(@"\\evil-host\share")]
+    [InlineData(@"\\?\UNC\evil-host\share")]
+    [InlineData(@"\??\UNC\evil-host\share")]
+    [InlineData(@"\\.\UNC\evil-host\share")]
     [InlineData(@"//evil-host/share")]
     [InlineData(@"C:\Users")]
     [InlineData(@"..\..\..\packages\Vendor\Themes")]

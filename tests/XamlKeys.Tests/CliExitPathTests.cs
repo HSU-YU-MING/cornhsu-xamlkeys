@@ -579,6 +579,43 @@ public class CliExitPathTests : IDisposable
         Assert.DoesNotContain("Unhandled exception", err);
     }
 
+    // externalDictionaries 的路徑是網路或裝置路徑 → exit 2（2026-12-24，四件套同一條規則）。設定檔可以是被掃的 PR 帶來的。
+    // 開頭是分隔符、第二個字是分隔符或 ?：只看「開頭兩個分隔符」的話 \??\UNC\… 會漏掉。
+    // 組合後的完整路徑另外由 SourceResolver 的掃描根白名單擋（HostileInputTests）。
+    [Theory]
+    [InlineData(@"\\evil-host\share")]
+    [InlineData(@"//evil-host/share")]
+    [InlineData(@"\\?\UNC\evil-host\share")]
+    [InlineData(@"\??\UNC\evil-host\share")]
+    [InlineData(@"\\.\UNC\evil-host\share")]
+    [InlineData(@"\\.\pipe\x")]
+    public void A_network_or_device_path_in_external_dictionaries_is_exit_two(string hostile)
+    {
+        var dir = Dir();
+        File.WriteAllText(Path.Combine(dir, "App.xaml"), "<Application xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" />");
+        File.WriteAllText(Path.Combine(dir, "xamlkeys.config.json"),
+            System.Text.Json.JsonSerializer.Serialize(new { externalDictionaries = new[] { new { assembly = "Vendor", path = hostile } } }));
+
+        var (exit, _, err) = Run("--min-coverage", "0", dir);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("network or device path", err);
+    }
+
+    [Theory] // 合法的寫法照收：相對路徑（含 ./ 與 ../ 開頭）、磁碟代號開頭的絕對路徑（之後由掃描根白名單決定用不用）
+    [InlineData("vendor/Themes", false)]
+    [InlineData("./vendor", false)]
+    [InlineData("../vendor", false)]
+    [InlineData(@"C:\vendor", false)]
+    [InlineData("/opt/vendor", false)]
+    [InlineData(@"\vendor", false)]
+    [InlineData(@"\\h\s", true)]
+    [InlineData("//h/s", true)]
+    [InlineData(@"\??\UNC\h\s", true)]
+    [InlineData(@"/?/x", true)]
+    public void Only_network_and_device_shapes_are_refused(string path, bool refused) =>
+        Assert.Equal(refused, XamlKeys.Core.Config.LooksLikeNetworkOrDevicePath(path));
+
     // 設定檔的值型別錯：以前是未處理的 InvalidOperationException（Windows 上退出碼 -532462766），
     // 不在 0–3 之內。自動撿到的設定檔來自被掃的 PR，所以 PR 作者可以讓工具崩潰、不出任何報告。
     [Theory]
