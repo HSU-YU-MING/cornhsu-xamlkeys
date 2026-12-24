@@ -79,7 +79,7 @@ gate 的筆數尤其要盯：每一筆都人工驗證過是真的，**新出現�
 
 ## 框架鍵清單（WinUI 與 WPF Fluent）
 
-`WinUiFrameworkKeys.json`（3,573 個鍵）與 `WpfFluentKeys.json`（955 個鍵）都不是手抄的：
+`WinUiFrameworkKeys.json`（3,586 個鍵；JSON 報告的 `summary.winUiKeyCount`）與 `WpfFluentKeys.json`（955 個鍵）都不是手抄的：
 
 ```bash
 # WinUI（microsoft/microsoft-ui-xaml）
