@@ -41,6 +41,10 @@ public sealed class AnalysisResult
         UnresolvedSites.RemoveAll(l => !Here(l.File));
         InvalidIgnores.RemoveAll(l => !Here(l.File));
         DynamicKeySites.RemoveAll(d => !Here(d.Location.File));
+        // ⚠ UnusedDefinitions 不是全專案的計數器，是「這些 unused finding 涵蓋幾個定義」——
+        //   不跟著縮的話，--only 一個沒有 unused 的資料夾也會印「the 0 unused finding(s) cover 22 definition(s)」
+        //   （2026-12-24 稽核；Baseline.Apply 早就這樣扣）
+        UnusedDefinitions = Findings.Where(f => f.Kind == FindingKind.Unused).Sum(f => f.Definitions);
 
         unmatched = [.. wanted.Where((_, k) => !hit[k]).Select(w => w.Given)];
 

@@ -418,7 +418,8 @@ would report every key in it as dangling.
 
 So the two kinds of number mean different things in an `--only` run, and the tool says so on stderr:
 
-- **findings** come only from what you named;
+- **findings** come only from what you named (and so does `unusedDefinitions`, the number of definitions those
+  unused findings cover);
 - **the counts and the coverage stay project-wide**, because the merged-dictionary coverage is the
   exit-3 gate. Narrowing its denominator to one folder would leave that gate guarding nothing — and
   what it guards is "the tool did not actually understand this project".

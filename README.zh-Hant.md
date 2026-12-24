@@ -349,7 +349,7 @@ xamlkeys --rules --lang zh-Hant
 
 所以在 `--only` 的一跑裡，兩種數字的意思不一樣，工具會在 stderr 講出來：
 
-- **finding** 只來自你點名的那些；
+- **finding** 只來自你點名的那些（`unusedDefinitions`，也就是那些 unused finding 涵蓋幾個定義，也跟著縮）；
 - **計數與覆蓋率維持整個專案**，因為合併字典的覆蓋率是 exit 3 那道門。把分母縮到一個資料夾，那道門就什麼都沒守
   —— 而它守的是「工具其實沒看懂這個專案」。
 

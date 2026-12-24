@@ -61,6 +61,9 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `--help`、`--rules`、兩份 README 的選項說明與 Action 的 `min-coverage` 說明都補上了。
 - **JSON 報告記著 `exitCode: 1`，行程卻是 exit 2**（後面的 `--sarif`／`--html`／`--md` 寫不出去時）。見上面 Upgrading；
   `docs/report.schema.json` 的 `exitCode` 現在寫明只會是 0、1、3。
+- **`--only` 之下 `summary.unusedDefinitions` 與結尾「the N unused finding(s) cover M definition(s)」還是全專案的數字**，
+  `--only` 一個沒有 unused 的資料夾也會印「the 0 unused finding(s) cover 22 definition(s)」。現在跟著留下來的 finding 縮
+  （同 baseline 濾掉時的算法）。解析率、檔數、鍵數這些計數器照舊不縮。
 - **`--msbuild` 在 exit 3 時一行「不可信」都沒有，而且在判定退出碼之前就印**，VS 的錯誤清單是乾淨的。見上面 Upgrading。
 
 ## [0.6.0] - 2026-12-17

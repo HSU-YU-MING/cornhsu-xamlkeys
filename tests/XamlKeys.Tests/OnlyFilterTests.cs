@@ -8,6 +8,7 @@ namespace XamlKeys.Tests;
 /// 守的是「篩掉之後不會變成假通過，也不會把真實的債刪掉」：
 ///   1. 有檔案歸屬的東西跟著縮（finding、解析失敗、無法解析的位置、無效的 ignore、動態鍵位置）。
 ///   2. 計數器**不縮**：解析率是 exit 3 那道門，分母縮到一個資料夾那道門就沒意義了。
+///      unusedDefinitions 不算計數器：它是「留下來的 unused finding 涵蓋幾個定義」，跟著縮。
 ///   3. 對不到任何檔要回報 —— 路徑打錯會得到 0 條 finding、exit 0，一個綠燈的假通過。
 ///
 /// --only 搭 --write-baseline 的拒收與「不算 stale」在 <see cref="CliContractTests"/>：
@@ -116,6 +117,32 @@ public class OnlyFilterTests
         Assert.Equal(6, r.MergeEdges);
         Assert.Equal(4, r.MergeEdgesResolved);
         Assert.Equal(7, r.XamlFiles);
+    }
+
+    [Fact] // ⚠ unusedDefinitions 不是計數器，是「這些 unused finding 涵蓋幾個定義」—— 跟著 finding 縮。
+           //   2026-12-24 稽核：以前不縮，於是 --only 一個沒有 unused 的資料夾也會印
+           //   「the 0 unused finding(s) cover 22 definition(s)」，summary.unusedDefinitions 也是全專案的
+    public void Unused_definitions_follow_the_unused_findings_that_were_kept()
+    {
+        var r = Core.Analyzer.Run(TestPaths.Demo, new Core.Config());
+        var unused = r.Findings.Where(f => f.Kind == Core.FindingKind.Unused).ToList();
+        Assert.True(r.UnusedDefinitions > unused.Count, "the demo needs a key defined in more than one dictionary");
+        var keptFile = unused.First(f => f.Definitions > 1).Location.File;
+
+        r.KeepOnly([keptFile], out _);
+
+        var kept = r.Findings.Where(f => f.Kind == Core.FindingKind.Unused).ToList();
+        Assert.Equal(kept.Sum(f => f.Definitions), r.UnusedDefinitions);
+
+        // 而一個沒有 unused 的範圍是 0，結尾那句 note 也不出現
+        var other = Core.Analyzer.Run(TestPaths.Demo, new Core.Config());
+        var noUnused = other.Findings.First(f => other.Findings.All(g => g.Kind != Core.FindingKind.Unused
+                                                                        || g.Location.File != f.Location.File)).Location.File;
+        other.KeepOnly([noUnused], out _);
+        Assert.Equal(0, other.UnusedDefinitions);
+        var console = new StringWriter();
+        Core.Report.WriteConsole(console, other, showInfo: false);
+        Assert.DoesNotContain("definition(s) -- a key name defined in several dictionaries", console.ToString());
     }
 
     [Fact] // 對不到就要回報：呼叫端靠這個把它變成 exit 2,而不是 0 條 finding 的 exit 0

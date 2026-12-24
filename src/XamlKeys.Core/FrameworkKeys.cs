@@ -133,7 +133,7 @@ public static class FrameworkKeys
     ///     實測（Avalonia）：只對 WinUI 生效的話，`SystemAccentColor` 會在
     ///     Avalonia 專案裡冒出 161 筆假 dangling。WPF 的系統色是
     ///     <c>{x:Static SystemColors.…}</c>（不是字串鍵），所以沒有誤殺的風險。
-    ///   - **WinUI 的 3,573 個具名鍵**只在 WinUI 方言查 —— 那些名字在別的生態系
+    ///   - **WinUI 的 3,586 個具名鍵**（JSON 報告的 `summary.winUiKeyCount`）只在 WinUI 方言查 —— 那些名字在別的生態系
     ///     可能是使用者自己定義的。
     /// </summary>
     /// <param name="wpfFluentInUse">這棵樹有沒有真的引用 .NET 內建的 Fluent 主題
