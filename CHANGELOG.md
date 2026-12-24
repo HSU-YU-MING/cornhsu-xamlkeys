@@ -86,6 +86,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `dotnet tool install`，NuGet 會讀到 PR 放的 `nuget.config`：指向自己的來源，就能裝上一支什麼都不稽核、
   exit 0 的同名同版號假工具（釘了 `version` 也一樣），而且是在你的 job 裡執行 PR 的程式碼。
   現在在 `$RUNNER_TEMP` 底下的空資料夾裡裝；CI 在 workspace 放一份壞的 `nuget.config` 照樣裝得起來。
+- **發版 workflow 把 step output 直接貼進 `run:`**（版本字串、NuGet 臨時金鑰）。改成經由 `env:` 進 shell；
+  `HostileInputTests` 現在連兩支 workflow 一起掃。job 沒有拆、步驟順序沒動。
 - **專案檔（`.csproj`／`.vbproj`／`.projitems`）的 DTD 實體會被展開。** 讀 `<Link>` 與共用專案時用的是
   `XDocument.Load(path)` 的預設設定 —— XAML 早就鎖了，專案檔沒有。實測 `Link="&lnk;"` 真的被解成實體的值。
   現在跟 XAML 同一套：`DtdProcessing = Prohibit`、`XmlResolver = null`、同一個巢狀深度上限；有 DTD 或太深的

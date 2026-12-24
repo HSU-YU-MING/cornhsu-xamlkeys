@@ -140,6 +140,41 @@ public class HostileInputTests : IDisposable
 
     // ── action.yml ─────────────────────────────────────────────────────────
 
+    // 兩支 workflow 也一樣（2026-12-24 稽核）：release.yml 以前把 step output 直接貼進 run:
+    //   （-p:Version=${{ steps.ver.outputs.version }}、-k ${{ steps.login.outputs.NUGET_API_KEY }}）。
+    //   今天版本字串被 CHANGELOG 比對擋成 X.Y.Z，但那是別的步驟的副作用，不是這裡的保護。
+    //   run: | 與 run: > 兩種區塊都看（Push to NuGet 用的是 >）。
+    [Theory]
+    [InlineData(".github/workflows/release.yml")]
+    [InlineData(".github/workflows/ci.yml")]
+    public void No_workflow_pastes_an_expression_into_a_shell_script(string file)
+    {
+        var lines = File.ReadAllLines(Path.Combine(TestPaths.RepoRoot, file));
+        var offenders = new List<string>();
+        var runBlocks = 0;
+        var runIndent = -1;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            var indent = line.Length - line.TrimStart().Length;
+            if (runIndent >= 0 && line.Trim().Length > 0 && indent <= runIndent) runIndent = -1;
+            if (runIndent < 0)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(line, @"^(\s+)(?:- )?run:\s*([|>][-+]?)?\s*(.*)$");
+                if (!m.Success) continue;
+                runBlocks++;
+                if (m.Groups[2].Value.Length > 0) { runIndent = m.Groups[1].Length + (line.TrimStart().StartsWith("- ", StringComparison.Ordinal) ? 2 : 0); continue; }
+                if (m.Groups[3].Value.Contains("${{", StringComparison.Ordinal)) offenders.Add($"{file}:{i + 1}: {line.Trim()}");
+                continue;
+            }
+            if (line.Contains("${{", StringComparison.Ordinal) && !line.TrimStart().StartsWith('#'))
+                offenders.Add($"{file}:{i + 1}: {line.Trim()}");
+        }
+
+        Assert.True(runBlocks > 0, $"{file} has no run: step");
+        Assert.True(offenders.Count == 0, string.Join(Environment.NewLine, offenders));
+    }
+
     [Fact]
     public void The_action_never_interpolates_an_input_into_a_shell_script()
     {
