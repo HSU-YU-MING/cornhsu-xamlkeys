@@ -694,12 +694,14 @@
       ]
     },
     "control": {
+      "description": "One control of the recording. Besides its id it must carry at least one measurement (format rule 1.9): a control with none makes the matrix look as if it had data while no tool can judge it, so it is an input error. A section that is missing means this exporter did not measure it, and each tool answers 'not measured' for its own part.",
       "type": "object",
       "properties": {
         "id": { "$ref": "#/$defs/nodeId" },
         "text": { "$ref": "#/$defs/textMeasurement" },
         "accessibility": { "$ref": "#/$defs/accessibility" },
         "resourceLookups": {
+          "description": "Every resource lookup this control made during the run. An empty array is a real observation -- the exporter watched this control's lookups and none was reached, which XamlKeys reports as no-lookup-reached -- so it is allowed next to another section. It does not count as the one measurement a control must carry (see anyOf below): on its own it gives no tool anything to judge. An exporter that does not watch lookups leaves the section out instead.",
           "type": "array",
           "items": { "$ref": "#/$defs/resourceLookup" },
           "minItems": 0
@@ -724,7 +726,16 @@
       "anyOf": [
         { "required": ["text"] },
         { "required": ["accessibility"] },
-        { "required": ["resourceLookups"] },
+        {
+          "required": ["resourceLookups"],
+          "properties": {
+            "resourceLookups": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/resourceLookup" },
+              "minItems": 1
+            }
+          }
+        },
         { "required": ["focus"] },
         { "required": ["foreground"] },
         { "required": ["background"] },

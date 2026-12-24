@@ -2,28 +2,30 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/HSU-YU-MING/cornhsu-xaml-audit/schemas/scenario.schema.json",
   "title": "Scenario list",
-  "description": "The policy half of the shared screen data. Screen data reports what was observed; this file declares what is required of a scenario and which exemptions a reviewer has approved. It lives in version control and changing it goes through pull-request review, which is the whole enforcement mechanism: an exporter must never be able to declare its own exemptions, or the thing being measured decides whether it passes. Validating a file against this schema is NOT sufficient, because the hand-written validators implement no additionalProperties and no patternProperties: the keys of controls and samples are arbitrary, so their shapes and the rejection of unknown keys are checked in code (scripts/scenario.mjs).",
+  "description": "The policy half of the shared screen data. Screen data reports what was observed; this file declares what is required of a scenario and which exemptions a reviewer has approved. It lives in version control and changing it goes through pull-request review, which is the whole enforcement mechanism: an exporter must never be able to declare its own exemptions, or the thing being measured decides whether it passes. Validating a file against this schema is NOT sufficient, because the hand-written validators implement no additionalProperties and no patternProperties, so this schema deliberately uses neither (a keyword they skip is a rule nobody enforces). What the schema cannot say is checked in code (scripts/scenario.mjs) and is an input error, exit 2: a top-level key this version does not define (a misspelled requiredRules would otherwise drop every requirement in it without a word), a tool under requiredRules that is not one of the four, a policy key a control does not define, and the shapes of controls and samples, whose keys are arbitrary. How the four tools treat this file: a missing scenarioFormatVersion, scenario or requiredControls, or a version other than 1, is exit 2; a scenario that differs from combination.scenario in the screen data is exit 2; a rule under requiredRules.<that tool> that the tool does not know is exit 2; a control named in requiredControls that a recording does not carry is exit 3 (the result cannot be trusted), not a pass; a control entry that sets only another tool's fields is not an error, and every field left out takes the strict default. A tool reads only its own requiredRules entry and its own control fields, and never refuses the file over another tool's.",
   "type": "object",
   "properties": {
     "scenarioFormatVersion": {
-      "description": "Required from the first version, deliberately. An optional version field is one no consumer can rely on, and a consumer that cannot recognise the version misreads the file rather than refusing it.",
+      "description": "Required from the first version, deliberately; missing or not 1 is an input error (exit 2). An optional version field is one no consumer can rely on, and a consumer that cannot recognise the version misreads the file rather than refusing it.",
       "const": 1
     },
     "scenario": {
-      "description": "Matches combination.scenario in the screen data. A screen whose scenario does not match this list is a usage error, not a failure.",
+      "description": "Matches combination.scenario in the screen data. A screen whose scenario does not match this list is a usage error, not a failure. Same pattern as combination.scenario: a name the screen data cannot carry (Chinese, emoji, a space) would turn every recording made under this list into an input error, so the list is refused first, with a message that says so.",
       "type": "string",
-      "pattern": "^[^\\r\\n]+$",
-      "minLength": 1
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$"
     },
     "requiredControls": {
-      "description": "Control ids that every recording of this scenario must carry. This is the only thing standing between a short recording and a green run: fingerprints hash the commit, the exporter and the inputs, so they say nothing about how many controls were handed over, and a shorter recording makes the coverage figure go UP (measured: dropping one control took coverage from 50.0% to 66.7%). The ids are the controls' x:Name; a control with no x:Name gets a positional fallback id that drifts with unrelated edits, so a scenario list must not name one.",
+      "description": "Control ids that every recording of this scenario must carry. This is the only thing standing between a short recording and a green run: fingerprints hash the commit, the exporter and the inputs, so they say nothing about how many controls were handed over, and a shorter recording makes the coverage figure go UP (measured: dropping one control took coverage from 50.0% to 66.7%). The ids are the controls' x:Name; a control with no x:Name gets a positional fallback id that drifts with unrelated edits, so a scenario list must not name one. A recording that does not carry every control named here makes each tool exit 3 (the result cannot be trusted), never a pass.",
       "type": "array",
       "items": { "$ref": "#/$defs/controlId" },
       "minItems": 0
     },
-    "controls": { "type": "object" },
+    "controls": {
+      "description": "Per control id (same pattern as requiredControls), what a reviewer has approved for that control: an object of controlPolicy fields. Checked in code, because the keys are arbitrary: each key must be a control id, each value an object, and a key controlPolicy does not define is refused. Each tool reads only its own fields here; an entry with only another tool's fields is not an error.",
+      "type": "object"
+    },
     "requiredRules": {
-      "description": "Per tool, the rules this scenario must have a verdict for. A tool that does not know a rule named here exits 2; a tool must NOT refuse the whole file over another tool's rules, or one table could never be shared by four tools.",
+      "description": "Per tool, the rules this scenario must have a verdict for. A tool that does not know a rule named under its own name exits 2; a tool must NOT refuse the whole file over another tool's rules, or one table could never be shared by four tools. The tool names themselves are a closed set (the four below, the same as fingerprint.tools in the screen data): a name that is not one of them is an input error in scripts/scenario.mjs, because each tool reads only its own entry and a misspelled one would silently require nothing.",
       "type": "object",
       "properties": {
         "XamlContrast": { "$ref": "#/$defs/ruleList" },
@@ -33,7 +35,7 @@
       }
     },
     "samples": {
-      "description": "This repository's own expectation table for its sample recordings, not something the four consumers read. It lives in the same file because the drift gates copy that file byte for byte, so a new sample is named in every consumer before anyone re-copies the table.",
+      "description": "This repository's own expectation table for its sample recordings, not something the four consumers read. It lives in the same file because the drift gates copy that file byte for byte, so a new sample is named in every consumer before anyone re-copies the table. Checked in code: when present it must not be empty (every check that walks an empty table runs zero times); each key is a .json file name next to the list; each value gives exactly one status (pass, rule-violation, input-error or missing-measurement) for each rule named anywhere in requiredRules.",
       "type": "object"
     },
     "policy": false
