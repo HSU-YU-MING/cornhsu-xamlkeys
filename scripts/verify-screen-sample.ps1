@@ -54,7 +54,7 @@ foreach ($t in $targets) {
     if (-not $m.Success) { throw "cannot locate the screen sample block in $($t.Path)" }
 
     $expected = $m.Groups[2].Value.Replace("`r`n", "`n").TrimEnd()
-    if ($expected -eq $actual) { continue }
+    if ($expected -ceq $actual) { continue }   # -ceq: -eq ignores case
 
     if ($Update) {
         $updated = $text.Remove($m.Groups[2].Index, $m.Groups[2].Length).Insert($m.Groups[2].Index, $actual)

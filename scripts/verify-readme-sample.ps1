@@ -44,7 +44,7 @@ if (-not $m.Success) { throw 'cannot locate the sample block in README.md' }
 
 $expected = $m.Groups[2].Value.Replace("`r`n", "`n").TrimEnd()
 
-if ($expected -eq $actual) {
+if ($expected -ceq $actual) {   # -ceq: -eq ignores case
     Write-Host 'README sample matches the tool output.' -ForegroundColor Green
     exit 0
 }
