@@ -9,7 +9,8 @@ namespace XamlKeys.Tests;
 /// 2026-12-24 稽核時這幾條**沒有任何 CLI 測試**：情境配錯對、清單點名不支援的規則、
 /// 少交必要控制項、靜態掃描本身不可信、兩邊打架。單元測試有 <c>Expectations</c> 與
 /// <c>LookupAudit</c>，但 <c>RecordedLookupTests</c> 那條「共用樣本該得到什麼判定」是在測試裡
-/// 自己重寫一份判定 —— <c>Recorded.Decide</c> 改了它不會紅。這裡真的跑 CLI。
+/// 自己重寫一份判定 —— <c>Recorded.Decide</c> 改了它不會紅。這裡真的跑 CLI，
+/// 共用樣本也在最後用 CLI 再跑一次。
 ///
 /// ⚠ 順序本身就是契約：輸入錯誤（2）排在不可信（3）前面，不可信排在違規（1）前面。
 ///   每一條都刻意讓「下一級」也成立，才看得出是誰贏。
@@ -67,11 +68,15 @@ public class ScreenEntryCliTests : IDisposable
             [Root, "--screen", Screen, "--expect-fingerprint", Fingerprint, "--expectations", Expectations, .. extra];
     }
 
+    private const string AccentBrush = "<SolidColorBrush x:Key=\"AccentBrush\" Color=\"#0A7\" />";
+
     private Case Make(string lookups,
                       string mainXaml = "<Grid Background=\"{DynamicResource AccentBrush}\" />",
                       string expectations = DefaultExpectations,
                       string screenScenario = "preferences",
-                      bool withProject = true)
+                      bool withProject = true,
+                      string appResources = AccentBrush,
+                      string? otherWindowResources = null)
     {
         var dir = Directory.CreateTempSubdirectory("xamlkeys-screen-order");
         _dirs.Add(dir);
@@ -84,10 +89,13 @@ public class ScreenEntryCliTests : IDisposable
                 "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType>" +
                 "</PropertyGroup></Project>");
             File.WriteAllText(Path.Combine(root, "App.xaml"),
-                $"<Application {Ns}><Application.Resources>" +
-                "<SolidColorBrush x:Key=\"AccentBrush\" Color=\"#0A7\" />" +
-                "</Application.Resources></Application>");
+                $"<Application {Ns}><Application.Resources>{appResources}</Application.Resources></Application>");
             File.WriteAllText(Path.Combine(root, "Main.xaml"), $"<Window {Ns}>{mainXaml}</Window>");
+
+            // 另一個畫面自己的區域資源：Main.xaml 引用它就是 out-of-scope（定義得到、但不在這條鏈上）
+            if (otherWindowResources is not null)
+                File.WriteAllText(Path.Combine(root, "Other.xaml"),
+                    $"<Window {Ns}><Window.Resources>{otherWindowResources}</Window.Resources></Window>");
         }
 
         // 輸入檔放在掃描根外面：它們不是被稽核的 XAML
@@ -183,14 +191,16 @@ public class ScreenEntryCliTests : IDisposable
     public void A_missing_required_control_is_exit_three_and_beats_a_violation()
     {
         var c = Make(Lookup("AccentBrush", "NotFound"),
-            expectations: """{"scenario":"preferences","requiredControls":["grid","save-button","grid"]}""");
+            expectations: """{"scenario":"preferences","requiredControls":["grid","save-button","save-button"]}""");
 
         var (exit, _, err) = Run(c.Args());
 
         Assert.Equal(3, exit);
         Assert.Contains("result is not trustworthy", err);
-        Assert.Contains("missing 1 control(s)", err);   // 清單裡重複的 grid 不算兩次
-        Assert.Contains("save-button", err);
+        // 清單裡重複的是**真的缺的那一個**：重複的 save-button 不算兩次、也不列兩次
+        Assert.Contains("missing 1 control(s)", err);
+        Assert.Contains("requires: save-button", err);
+        Assert.DoesNotContain("save-button, save-button", err);
     }
 
     // 掃描根底下沒有 XAML：紀錄說 Found 也不能 exit 0。靜態引用接不回原始碼位置，
@@ -257,14 +267,67 @@ public class ScreenEntryCliTests : IDisposable
         Assert.DoesNotContain("not trustworthy", err);
     }
 
+    // 同一件事走 DynamicResource：靜態的 finding 是 dangling-dynamic（warn），不是 dangling-static。
+    // ⚠ 對帳那道篩選要兩種都收 —— 只收 static 的話，這一筆會變成「對過帳、一致」然後 exit 0
+    [Fact]
+    public void A_dynamic_lookup_the_recording_resolved_but_nothing_defines_is_exit_three()
+    {
+        var c = Make(Lookup("AccentBrush", "Found") + "," + Lookup("Ghost", "Found"),
+            mainXaml: "<Grid Background=\"{DynamicResource AccentBrush}\" Tag=\"{DynamicResource Ghost}\" />");
+
+        // 前提：靜態那邊真的把它報成 dangling-dynamic
+        Assert.Contains("dangling-dynamic   'Ghost'", Run(c.Root).Out);
+
+        var (exit, stdout, err) = Run(c.Args());
+
+        Assert.Equal(3, exit);
+        Assert.Contains("?? lookup-disagrees Ghost", stdout);
+        Assert.Contains("1 lookup(s) that the recording resolved but this tool reports as dangling", err);
+    }
+
+    /// <summary>
+    /// 靜態報了 finding、但**不是**「整棵樹都沒有定義」的兩種鍵：
+    /// <c>OnlyHere</c> 是 out-of-scope（定義在另一個畫面的區域資源），
+    /// <c>Base</c> 是 unused（只被一個本身沒人用的樣式引用）。兩個都有靜態引用，所以都會被拿來對帳。
+    /// </summary>
+    private Case DefinedButFlagged(string onlyHere, string @base) =>
+        Make(Lookup("AccentBrush", "Found") + "," + Lookup("OnlyHere", onlyHere) + "," + Lookup("Base", @base),
+            mainXaml: "<Grid Background=\"{DynamicResource AccentBrush}\">" +
+                      "<Border Background=\"{StaticResource OnlyHere}\" /></Grid>",
+            appResources: AccentBrush +
+                          "<SolidColorBrush x:Key=\"Base\" Color=\"#111\" />" +
+                          "<Style x:Key=\"SpareStyle\" TargetType=\"Button\">" +
+                          "<Setter Property=\"Background\" Value=\"{StaticResource Base}\" /></Style>",
+            otherWindowResources: "<SolidColorBrush x:Key=\"OnlyHere\" Color=\"#222\" />");
+
+    [Fact] // 定義得到的鍵、紀錄說查到了：兩邊沒有打架。只有「整棵樹都沒有定義」的鍵能跟 Found 打架
+    public void Out_of_scope_and_unused_keys_the_recording_resolved_are_not_disagreements()
+    {
+        var c = DefinedButFlagged(onlyHere: "Found", @base: "Found");
+
+        // 前提：靜態那邊真的報了這兩種（不然這條測的是空氣）
+        var statics = Run(c.Root).Out;
+        Assert.Contains("out-of-scope       'OnlyHere'", statics);
+        Assert.Contains("unused             'Base'", statics);
+
+        var (exit, stdout, err) = Run(c.Args());
+
+        Assert.Equal(0, exit);
+        Assert.DoesNotContain("lookup-disagrees", stdout);
+        Assert.Contains("cross-checked: 100.0% of the decided lookups (3 of 3)", stdout);
+        Assert.DoesNotContain("not trustworthy", err);
+    }
+
     [Fact] // 鍵定義得到、紀錄說找不到 = out-of-scope 在講的事，兩邊都對 → 違規，不是打架
     public void A_definable_key_the_recording_missed_is_a_violation_not_a_disagreement()
     {
-        var c = Make(Lookup("AccentBrush", "NotFound"));
+        var c = DefinedButFlagged(onlyHere: "NotFound", @base: "Found");
 
         var (exit, stdout, _) = Run(c.Args());
 
         Assert.Equal(1, exit);
+        Assert.Contains("!! FAIL OnlyHere  not found at runtime", stdout);
+        Assert.Contains("Main.xaml:1 (Static)", stdout);
         Assert.DoesNotContain("lookup-disagrees", stdout);
     }
 
@@ -301,14 +364,33 @@ public class ScreenEntryCliTests : IDisposable
         Assert.Contains("    info grid / Mystery  [light]", withInfo);
     }
 
-    [Fact] // --fail-on 在這個入口刻意沒有作用：量到的查找失敗只有 fail 一級，warn 不會多抓、fail 不會少抓
+    // --fail-on 在這個入口刻意沒有作用：量到的查找失敗只有 fail 一級，warn 不會多抓、fail 不會少抓。
+    // ⚠ warn 那一半一定要有東西「可以」多抓，不然這條測的是空氣：
+    //   一筆 reported-unknown、一筆 key-never-observed（靜態有引用、紀錄沒走到），
+    //   樹裡還有一筆 warn 級的靜態 finding（沒人用的 Spare）—— 同一棵樹走靜態入口配 --fail-on warn 是 exit 1。
+    [Fact]
     public void Fail_on_does_not_change_the_screen_verdict()
     {
-        var found = Make(Lookup("AccentBrush", "Found"));
-        var missed = Make(Lookup("AccentBrush", "NotFound"));
+        var gaps = Make(Lookup("AccentBrush", "Found") + "," + Lookup("Mystery", "Unknown"),
+            mainXaml: "<Grid Background=\"{DynamicResource AccentBrush}\" Tag=\"{DynamicResource NeverOpened}\" />",
+            appResources: AccentBrush +
+                          "<SolidColorBrush x:Key=\"NeverOpened\" Color=\"#111\" />" +
+                          "<SolidColorBrush x:Key=\"Spare\" Color=\"#222\" />");
 
-        Assert.Equal(0, Run(found.Args("--fail-on", "warn")).Exit);
-        Assert.Equal(1, Run(missed.Args("--fail-on", "fail")).Exit);
+        // 前提：兩種 gap 都真的在，而且靜態入口的 --fail-on warn 會因為那筆 unused 擋下來
+        var (baseExit, baseOut, _) = Run(gaps.Args());
+        Assert.Equal(0, baseExit);
+        Assert.Contains("reported-unknown", baseOut);
+        Assert.Contains("key-never-observed", baseOut);
+        Assert.Equal(1, Run(gaps.Root, "--fail-on", "warn").Exit);
+
+        foreach (var level in new[] { "warn", "fail" })
+            Assert.Equal(0, Run(gaps.Args("--fail-on", level)).Exit);
+
+        // 真的查找失敗在兩個門檻下都是 1 —— fail 不會少抓
+        var missed = Make(Lookup("AccentBrush", "NotFound"));
+        foreach (var level in new[] { "warn", "fail" })
+            Assert.Equal(1, Run(missed.Args("--fail-on", level)).Exit);
     }
 
     [Fact] // 中文＋emoji（代理對）的鍵名：查找失敗照樣擋，而且照樣接得回靜態引用的位置
@@ -322,5 +404,67 @@ public class ScreenEntryCliTests : IDisposable
         Assert.Equal(1, exit);
         Assert.Contains("Main.xaml:1 (Dynamic)", stdout);
         Assert.DoesNotContain("no static reference to this key", stdout);
+    }
+
+    // ── 共用樣本走真的 CLI ──────────────────────────────────────────────────
+
+    private static string Shared => Path.Combine(TestPaths.RepoRoot, "samples", "shared-screens");
+
+    /// <summary>直接從 expectations.json 列樣本：上游加了一份，這裡自動多跑一份，不會靜靜少一個案例。</summary>
+    public static TheoryData<string> SharedSamples()
+    {
+        var data = new TheoryData<string>();
+        foreach (var p in System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Shared, "expectations.json")))
+                     .RootElement.GetProperty("samples").EnumerateObject())
+            data.Add(p.Name);
+        return data;
+    }
+
+    // RecordedLookupTests 那條是在測試裡自己重寫一份判定；這條讓 Recorded.Decide 本人回答。
+    // 掃描根是一棵最小的樹：一個沒人用的鍵（過得了「一個鍵都沒定義」那道門）、沒有任何引用
+    // （所以不會有對帳、也不會有 key-never-observed 之外的東西影響判定）。
+    [Theory]
+    [MemberData(nameof(SharedSamples))]
+    public void The_shared_samples_get_the_verdict_the_format_says_they_should_through_the_cli(string sample)
+    {
+        var expected = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Shared, "expectations.json")))
+            .RootElement.GetProperty("samples").GetProperty(sample)
+            .GetProperty("resource-key-resolves").GetString();
+        var expectedExit = expected switch
+        {
+            "pass" => 0,
+            "rule-violation" => 1,
+            "missing-measurement" => 3,
+            _ => throw new InvalidOperationException($"unknown verdict '{expected}' for {sample}"),
+        };
+
+        var dir = Directory.CreateTempSubdirectory("xamlkeys-shared-cli");
+        _dirs.Add(dir);
+        var root = Path.Combine(dir.FullName, "src");
+        Directory.CreateDirectory(root);
+        File.WriteAllText(Path.Combine(root, "App.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType>" +
+            "</PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(root, "App.xaml"),
+            $"<Application {Ns}><Application.Resources>" +
+            "<SolidColorBrush x:Key=\"Spare\" Color=\"#0A7\" /></Application.Resources></Application>");
+        File.WriteAllText(Path.Combine(root, "Main.xaml"), $"<Window {Ns}><Grid /></Window>");
+
+        // 指紋取樣本自己的：這條要測的是判定，不是指紋那道門
+        var samplePath = Path.Combine(Shared, sample);
+        var fp = Path.Combine(dir.FullName, "fingerprint.json");
+        File.WriteAllText(fp, System.Text.Json.JsonDocument.Parse(File.ReadAllText(samplePath))
+            .RootElement.GetProperty("fingerprint").GetRawText());
+
+        var (exit, stdout, err) = Run(root, "--screen", samplePath, "--expect-fingerprint", fp,
+                                      "--expectations", Path.Combine(Shared, "expectations.json"));
+
+        // ⚠ 先確定是 Decide 給的碼：前面那幾道門（情境、指紋、必要控制項、零 XAML）擋下來的話
+        //   stdout 是空的，exit 3 會跟 missing-measurement 撞在一起而看不出來
+        Assert.StartsWith("scenario: preferences", stdout);
+        Assert.Equal(expectedExit, exit);
+        if (expectedExit != 1) Assert.DoesNotContain("!! FAIL", stdout);
+        Assert.DoesNotContain("lookup-disagrees", stdout);
+        Assert.DoesNotContain("not trustworthy", err);
     }
 }

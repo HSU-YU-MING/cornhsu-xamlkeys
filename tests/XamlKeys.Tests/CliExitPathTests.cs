@@ -299,17 +299,30 @@ public class CliExitPathTests : IDisposable
         Assert.DoesNotContain("found in the scanned tree", errCfg);
     }
 
-    [Theory] // baseline 讀得進來、但 entries 缺了或不是陣列：只能更嚴，不能變成「全部壓掉」
+    [Fact] // 空的 entries 是合法的 baseline：一條都不壓
+    public void An_empty_baseline_suppresses_nothing()
+    {
+        var bl = Path.Combine(Dir(), "b.json");
+        File.WriteAllText(bl, """{ "keyVersion": 1, "entries": [] }""");
+
+        var (exit, _, _) = Run("--min-coverage", "0", "--baseline", bl, TestPaths.Demo);
+        Assert.Equal(1, exit);
+    }
+
+    // entries 缺了或不是陣列：這條**只**守「不能變成全部壓掉」（fail closed）。
+    // ⚠ 刻意不釘 1 還是 2：現在是 1（Baseline.Load 默默當成空的），而設定檔的型別錯誤是 exit 2
+    //   （「打錯字的設定靜默失效」）。baseline 要不要比照是產品的決定，2026-12-24 稽核已回報，
+    //   不在測試裡先替它選邊。只收 1 或 2 —— 崩潰（未處理例外）的退出碼不是這兩個，照樣會紅。
+    [Theory]
     [InlineData("""{ "keyVersion": 1 }""")]
     [InlineData("""{ "keyVersion": 1, "entries": "everything" }""")]
-    [InlineData("""{ "keyVersion": 1, "entries": [] }""")]
-    public void A_baseline_with_no_usable_entries_suppresses_nothing(string baseline)
+    public void A_baseline_with_malformed_entries_never_suppresses_everything(string baseline)
     {
         var bl = Path.Combine(Dir(), "b.json");
         File.WriteAllText(bl, baseline);
 
         var (exit, _, _) = Run("--min-coverage", "0", "--baseline", bl, TestPaths.Demo);
-        Assert.Equal(1, exit);
+        Assert.True(exit is 1 or 2, $"expected 1 (findings kept) or 2 (input error), got {exit}");
     }
 
     [Fact] // baseline 的 keyVersion 對不上（含整個缺）是 exit 2，並且叫人重產
