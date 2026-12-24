@@ -19,7 +19,7 @@ namespace XamlKeys.Tests;
 public class ExpectationsTests
 {
     private const string Full = """
-        {"scenario":"preferences","requiredControls":["save","cancel"],
+        {"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["save","cancel"],
          "requiredRules":{"XamlKeys":["resource-key-resolves"],"XamlFit":["text-fits"]}}
         """;
 
@@ -50,23 +50,14 @@ public class ExpectationsTests
     }
 
     [Fact]
-    public void A_list_without_required_controls_says_so()
+    public void An_empty_required_controls_array_counts_as_naming_none()
     {
-        // ⚠ 這一格不能是例外或 exit 3：上游沒有綱要、也沒宣告 requiredControls 必填，
-        //   拒收等於拒收合法的清單，而每天紅的閘門會被關掉（憲法第 4 條）。
-        //   但它缺著就沒有東西在擋短紀錄，所以一定要說得出來。
-        var list = Read("""{"scenario":"preferences"}""");
+        // ⚠ 2026-12-24 起整段不寫是 exit 2（上游綱要宣告它必填；四件套一致），明寫 [] 才收。
+        //   收了也要說得出來：沒有東西在擋短紀錄。不要讓它看起來像「檢查過了，結果是 0 個」。
+        var list = Read("""{"scenarioFormatVersion":1,"scenario":"x","requiredControls":[]}""");
         Assert.True(list.NamesNoRequiredControls);
         Assert.Empty(list.RequiredControls);
         Assert.Empty(list.MissingFrom([]));
-    }
-
-    [Fact]
-    public void An_empty_required_controls_array_counts_as_naming_none()
-    {
-        // 寫了 "requiredControls": [] 跟整段不寫，實際效果一樣：沒有東西在擋。
-        // 兩者收斂成同一句話，不要讓前者看起來像「檢查過了，結果是 0 個」。
-        Assert.True(Read("""{"scenario":"x","requiredControls":[]}""").NamesNoRequiredControls);
     }
 
     [Fact]
@@ -80,21 +71,26 @@ public class ExpectationsTests
     public void A_rule_this_version_does_not_have_is_named()
     {
         var list = Read("""
-            {"scenario":"x","requiredRules":{"XamlKeys":["resource-key-resolves","colour-contrast"]}}
+            {"scenarioFormatVersion":1,"scenario":"x","requiredControls":[],"requiredRules":{"XamlKeys":["resource-key-resolves","colour-contrast"]}}
             """);
         Assert.Equal(["colour-contrast"], list.UnsupportedRules());
     }
 
     [Theory]
     [InlineData("[]", "must be a JSON object")]
-    [InlineData("""{"requiredControls":["a"]}""", "needs a string")]
-    [InlineData("""{"scenario":""}""", "is empty")]
-    [InlineData("""{"scenario":42}""", "needs a string")]
-    [InlineData("""{"scenario":"x","requiredControls":"save"}""", "array of strings")]
-    [InlineData("""{"scenario":"x","requiredControls":[7]}""", "array of strings")]
-    [InlineData("""{"scenario":"x","requiredControls":[""]}""", "empty entry")]
-    [InlineData("""{"scenario":"x","requiredRules":[]}""", "must be a JSON object")]
-    [InlineData("""{"scenario":"x","requiredRules":{"XamlKeys":"r"}}""", "array of strings")]
+    [InlineData("""{"scenarioFormatVersion":1,"requiredControls":["a"]}""", "needs a string")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":""}""", "is empty")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":42}""", "needs a string")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"x","requiredControls":"save"}""", "array of strings")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"x","requiredControls":[7]}""", "array of strings")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"x","requiredControls":[""]}""", "empty entry")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"x","requiredControls":[],"requiredRules":[]}""", "must be a JSON object")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"x","requiredControls":[],"requiredRules":{"XamlKeys":"r"}}""", "array of strings")]
+    // ⚠ 下面四行是 2026-12-24 起才拒收的（綱要的 required 三欄、版本 const 1；四件套一致）
+    [InlineData("""{"scenario":"x","requiredControls":[]}""", "needs 'scenarioFormatVersion'")]
+    [InlineData("""{"scenarioFormatVersion":2,"scenario":"x","requiredControls":[]}""", "scenarioFormatVersion 2 is not one this version reads")]
+    [InlineData("""{"scenarioFormatVersion":"1","scenario":"x","requiredControls":[]}""", "is not one this version reads")]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"x"}""", "needs 'requiredControls'")]
     public void A_list_that_cannot_be_read_is_an_input_error(string json, string says)
     {
         // 讀不懂就丟 InvalidDataException，呼叫端轉成 exit 2（輸入檔錯誤，不是「有違規」）。

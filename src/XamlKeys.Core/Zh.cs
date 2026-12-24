@@ -496,6 +496,9 @@ public static class Zh
 
         ("result is not trustworthy: @ lookup(s) that the recording resolved but this tool reports as dangling",
          "結果不能信：有 @ 次查找紀錄說解得開，而這支工具把它報成懸空"),
+
+        ("result is not trustworthy: no recorded lookup could be decided (every one was reported unknown or could not be evaluated)",
+         "結果不能信：紀錄到的查找一次都沒能判定（全部是匯出端說不知道，或評不了）"),
     ];
 
     private static readonly Lazy<(Regex Re, string Zh)[]> Notes =

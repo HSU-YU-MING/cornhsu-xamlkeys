@@ -133,10 +133,10 @@ internal static class Recorded
         // 的整行樣式比對。⚠ 縮排也算內容 —— 表裡那幾條的前導空白要跟這裡逐字一樣。
         void Say(string line) => o.WriteLine(lang.Note(line));
 
-        // ⚠ 清單裡沒有 requiredControls 的時候一定要說出來。缺那一段不是輸入錯誤
-        //   （上游沒有綱要，也沒宣告它必填），但缺著就沒有任何東西在擋「匯出端少交控制項」,
-        //   而那正是這個入口最容易被騙過去的地方。不說的話，使用者會以為上面那道門有在守。
-        //   ⚠ 不要改成 exit 3：清單沒寫那一段的專案會每天紅，然後把這個入口關掉（憲法第 4 條）。
+        // ⚠ 清單的 requiredControls 是空陣列的時候一定要說出來。缺那一段是 exit 2（Expectations.Read），
+        //   但明寫 [] 是合法的（綱要的 minItems 是 0）—— 而那時沒有任何東西在擋「匯出端少交控制項」,
+        //   那正是這個入口最容易被騙過去的地方。不說的話，使用者會以為上面那道門有在守。
+        //   ⚠ 不要改成 exit 3：明寫「不要求」的清單會每天紅，然後把這個入口關掉（憲法第 4 條）。
         Say(list.NamesNoRequiredControls
             ? $"scenario: {Report.OneLine(list.Scenario)}  " +
               "(the list names no required controls, so nothing here checks for a short recording)"
@@ -207,7 +207,15 @@ internal static class Recorded
     {
         // ⚠ 順序跟靜態入口一樣：「不可信」排在「有違規」前面。
         //   一次都沒判定到的時候 violations 必然是空的 —— 綠燈放行就是謊報健康。
-        if (r.Decided == 0) return 3;
+        // ⚠ 原因一定要印（2026-12-24 稽核）：以前這裡安靜地 exit 3，stderr 一個字都沒有，
+        //   使用者只看得到上面「decided: 0.0%」那一行，猜不到那就是 exit 3 的理由。
+        if (r.Decided == 0)
+        {
+            Console.Error.WriteLine(lang.Note(
+                "result is not trustworthy: no recorded lookup could be decided " +
+                "(every one was reported unknown or could not be evaluated)"));
+            return 3;
+        }
 
         // ⚠ 照 XamlFit 的形狀（measurement-disagrees）：兩邊打架是「結果不能信」，不是多一筆 fail。
         //   排在 violations 前面 —— 靜態有盲點的時候，那幾筆 FAIL 自己也可能是錯的。

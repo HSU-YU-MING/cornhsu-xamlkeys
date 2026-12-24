@@ -423,7 +423,7 @@ public class RecordedLookupHostileInputTests : IDisposable
             .RootElement.GetProperty("fingerprint").GetRawText());
 
         var list = Path.Combine(_dir.FullName, "expectations.json");
-        File.WriteAllText(list, """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
+        File.WriteAllText(list, """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
 
         string[] tail = ["--expect-fingerprint", fingerprint, "--expectations", list];
         string[] args = flag is "--msbuild"

@@ -34,6 +34,10 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   沒有 error，exit 3 時最後多一行 `XamlKeys : error XK0100: the result is not trustworthy (exit 3)`
   （另外三支的 XC0003／XF0003／XA0003；這支的 XK0003 早就是 dangling-dynamic，所以挑了 `XK00xx` 之外的號碼）。
   在 VS 錯誤清單或建置 log 上 match 診斷的，要認得這一行。
+- **`--screen` 的情境清單：缺 `requiredControls`、缺 `scenarioFormatVersion`、或版本不是 1 都是 exit 2**
+  （照共用的 `schemas/scenario.schema.json`；四件套一致）。以前缺 `requiredControls` 是 exit 0 加一句
+  「沒有東西在擋短紀錄」，`scenarioFormatVersion` 根本不讀。舊清單補上 `"scenarioFormatVersion": 1`；
+  真的什麼控制項都不要求的話，明寫 `"requiredControls": []`（照舊 exit 0，第一行照舊說出來）。
 - **`--exclude ""`（與只有空白的值）是 exit 2**（四件套一致）。比對是「路徑含有這段」，空字串會排除整個專案。
 
 ### Fixed
@@ -61,6 +65,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `--help`、`--rules`、兩份 README 的選項說明與 Action 的 `min-coverage` 說明都補上了。
 - **JSON 報告記著 `exitCode: 1`，行程卻是 exit 2**（後面的 `--sarif`／`--html`／`--md` 寫不出去時）。見上面 Upgrading；
   `docs/report.schema.json` 的 `exitCode` 現在寫明只會是 0、1、3。
+- **`--screen` 一次都沒判定到時，exit 3 卻一個字理由都沒有。** 現在 stderr 印
+  `result is not trustworthy: no recorded lookup could be decided (...)`（`--lang zh-Hant` 有中文）。
 - **`--only` 之下 `summary.unusedDefinitions` 與結尾「the N unused finding(s) cover M definition(s)」還是全專案的數字**，
   `--only` 一個沒有 unused 的資料夾也會印「the 0 unused finding(s) cover 22 definition(s)」。現在跟著留下來的 finding 縮
   （同 baseline 濾掉時的算法）。解析率、檔數、鍵數這些計數器照舊不縮。

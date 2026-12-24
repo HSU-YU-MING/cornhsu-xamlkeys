@@ -183,15 +183,18 @@ named in a version-controlled list, not by the data under audit; a recording tha
 exit 3. The fingerprint does not cover this: it records the commit, the exporter and the hashes of the
 input files, so a short recording can carry a perfectly matching fingerprint.
 
-If the list names no required controls at all, the first line of the report says so -- nothing is
-checking for a short recording, and you should be able to see that rather than assume otherwise.
+The list must carry `scenarioFormatVersion` (1), `scenario` and `requiredControls`, as the shared
+`schemas/scenario.schema.json` says; a list without one of them, or with another version, is exit 2.
+To require nothing on purpose, write `"requiredControls": []` -- the first line of the report then says
+so: nothing is checking for a short recording, and you should be able to see that rather than assume
+otherwise.
 
 The scan root is still required: the static references are what link a recorded lookup back to source.
 `--fail-on` has no effect here (a recorded failure has one level — using a fallback value is not a
 reason to downgrade it), and the report flags (`--json`, `--sarif`, `--html`, `--md`, `--msbuild` and
 the baseline flags) are a usage error rather than being silently ignored, because a lookup does not
 always have one source location to put in them. A fingerprint that does not match, or a run that
-decided nothing at all, is exit 3 — not exit 0.
+decided nothing at all, is exit 3 — not exit 0 — and the reason is printed on stderr.
 
 `key-never-observed` above is the number that matters most: nine keys are referenced in the project
 but this run never reached them, most of them in windows nobody opened. They are **not** missing keys.

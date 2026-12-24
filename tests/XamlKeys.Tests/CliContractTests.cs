@@ -507,7 +507,7 @@ public class CliContractTests : IDisposable
 
         // 情境清單跟指紋一樣必填：沒有它，匯出端少交一個控制項就能讓這個入口 exit 0。
         File.WriteAllText(Path.Combine(dir.FullName, "expectations.json"),
-            """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
+            """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
 
         var screen = Path.Combine(dir.FullName, "screen.json");
         File.WriteAllText(screen, $@"{{""screenFormatVersion"":1,""runId"":""11111111-1111-4111-8111-111111111111"",
