@@ -244,6 +244,8 @@ come from the scanned repository).
 | `artifact-name` | `xamlkeys-report` | artifact name, and the key of the PR comment and the code-scanning category when the action runs twice in one run |
 
 The path is passed after `--`, so a folder named like a flag is still scanned as a folder.
+The tool is installed from an empty folder outside the checkout, so a `nuget.config` in the repository (which a pull
+request can change) is not used; a private feed goes in the runner's user-level NuGet config instead.
 
 ### Plain CLI
 

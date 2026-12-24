@@ -79,10 +79,17 @@ jobs:
             .summary.suppressed               >= 1
           ' demo.json > /dev/null
 
+      # ⚠ 也要斷言 results 不是空的（2026-12-24 稽核）：只看「沒有 note 級」的話，SARIF 壞成 0 筆照樣綠。
+      #   退出碼也要對（demo 放寬下限是 exit 1）—— `|| true` 會把 exit 2（沒寫出 SARIF）一起吞掉。
       - name: SARIF omits info-level findings
         run: |
+          set +e
           dotnet run --project src/XamlKeys.Cli -c Release --no-build -- \
-            samples/demo --min-coverage 0 --sarif demo.sarif || true
+            samples/demo --min-coverage 0 --sarif demo.sarif
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then echo "expected exit 1, got $code"; exit 1; fi
+          jq -e '(.runs[0].results | length) > 0' demo.sarif > /dev/null || { echo "the SARIF has no results"; exit 1; }
           jq -e '[.runs[0].results[] | select(.level == "note")] | length == 0' demo.sarif > /dev/null
 
       - name: README sample is up to date
@@ -124,15 +131,29 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      # workspace 根目錄的 nuget.config 多一個本機來源：Action 的安裝步驟在 workspace 根目錄跑，讀得到它。
-      # （0.3.0 寫在 ~/.nuget/NuGet/NuGet.Config：那是 Linux／macOS 的使用者設定檔，Windows 的在 %APPDATA%。）
+      # 本機來源寫進**使用者層級**的 NuGet 設定（Linux／macOS：~/.nuget/NuGet/NuGet.Config；Windows：%APPDATA%\NuGet\NuGet.Config）。
+      # ⚠ 不寫進 workspace 的 nuget.config（2026-12-24 稽核）：Action 的安裝步驟改在 $RUNNER_TEMP 底下的空資料夾跑，
+      #   故意讀不到 workspace 的 nuget.config —— 那是 PR 的內容，PR 可以拿它把 Cornhsu.XamlKeys 換成自己的。
+      #   反過來，workspace 這裡放一份**壞的** nuget.config（<clear/> 加一個不存在的來源）：
+      #   安裝步驟要是又讀到 workspace 的設定，下面每一次呼叫都會在安裝那一步失敗。
       # 版本號每次 run 都不一樣（同一個版本號第二次 pack，install 會拿快取裡的舊檔）
       - name: Pack this commit's CLI into a local feed
         id: pack
         run: |
           v="0.0.0-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
           dotnet pack src/XamlKeys.Cli/XamlKeys.Cli.csproj -c Release -o ci-feed -p:Version="$v"
-          printf '<configuration><packageSources><add key="ci" value="ci-feed" /></packageSources></configuration>\n' > nuget.config
+          if [ "$RUNNER_OS" = Windows ]; then
+            cfg="$(cygpath -u "$APPDATA")/NuGet/NuGet.Config"
+            feed="$(cygpath -w "$PWD/ci-feed")"
+          else
+            cfg="$HOME/.nuget/NuGet/NuGet.Config"
+            feed="$PWD/ci-feed"
+          fi
+          mkdir -p "$(dirname "$cfg")"
+          [ -f "$cfg" ] || printf '<?xml version="1.0" encoding="utf-8"?>\n<configuration><packageSources /></configuration>\n' > "$cfg"
+          if [ "$RUNNER_OS" = Windows ]; then cfgArg="$(cygpath -w "$cfg")"; else cfgArg="$cfg"; fi
+          dotnet nuget add source "$feed" --name xamlkeys-ci --configfile "$cfgArg"
+          printf '<configuration><packageSources><clear /><add key="pr-controlled" value="this-feed-does-not-exist" /></packageSources></configuration>\n' > nuget.config
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
       # 示範專案是刻意做壞的：gate 一定要紅，而且報告與註記要在紅之前就出去。
@@ -188,6 +209,14 @@ jobs:
           echo "ok: the second call installed the tool and ran the audit"
 
       # 壞的輸入要在裝任何東西之前 exit 2，不能變成預設值（Action 的 fail-on 只收小寫的 fail／warn）
+      # ⚠ 光看 outcome == failure 不夠（2026-12-24 稽核）：驗證那一步就算沒擋，CLI 自己也拒收 Warn、
+      #   demo 在預設下限也是 exit 3，結果照樣是 failure。所以要證明是**驗證那一步**擋的：
+      #   - 驗證那一步一開始就刪掉上一次呼叫的報告 → 報告不見了 = 驗證那一步有跑；
+      #   - 安裝那一步一開始就清掉工具資料夾 → 哨兵檔還在 = 安裝那一步沒跑到。
+      - name: Plant a sentinel for the bad-input check
+        run: |
+          test -s "$RUNNER_TEMP/xamlkeys-report.json" || { echo "expected the second call's report to still be there"; exit 1; }
+          : > "$RUNNER_TEMP/xamlkeys-tool/sentinel"
       - name: A bad input is refused
         id: bad
         continue-on-error: true
@@ -195,12 +224,18 @@ jobs:
         with:
           root: samples/demo
           fail-on: Warn
+          min-coverage: 0
+          version: ${{ steps.pack.outputs.version }}
           upload-report: false
-      - name: The bad input failed the step
+          comment: 'false'
+      - name: The Action's own validation refused it
         env:
           OUTCOME: ${{ steps.bad.outcome }}
         run: |
           test "$OUTCOME" = failure || { echo "expected fail-on: Warn to be refused, got $OUTCOME"; exit 1; }
+          test ! -e "$RUNNER_TEMP/xamlkeys-report.json" || { echo "the validation step did not run (the previous report is still there)"; exit 1; }
+          test -e "$RUNNER_TEMP/xamlkeys-tool/sentinel" || { echo "the install step ran: the input got past the validation"; exit 1; }
+          echo "ok: refused by the Action's validation, before anything was installed"
 
   # 解析引擎是純 XML,不依賴 WPF runtime —— 這個 job 守住那句話。
   windows:

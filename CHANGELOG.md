@@ -38,6 +38,9 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   （照共用的 `schemas/scenario.schema.json`；四件套一致）。以前缺 `requiredControls` 是 exit 0 加一句
   「沒有東西在擋短紀錄」，`scenarioFormatVersion` 根本不讀。舊清單補上 `"scenarioFormatVersion": 1`；
   真的什麼控制項都不要求的話，明寫 `"requiredControls": []`（照舊 exit 0，第一行照舊說出來）。
+- **Action 在 `$RUNNER_TEMP` 底下的空資料夾裡安裝工具，不再讀 repo 裡的 `nuget.config`。** 靠 repo 的 `nuget.config`
+  指到私有來源裝工具的，改放到 runner 的使用者層級 NuGet 設定（`~/.nuget/NuGet/NuGet.Config`、
+  `%APPDATA%\NuGet\NuGet.Config`）。理由見下面 Security。
 - **`--exclude ""`（與只有空白的值）是 exit 2**（四件套一致）。比對是「路徑含有這段」，空字串會排除整個專案。
 
 ### Fixed
@@ -79,6 +82,10 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
 ### Security
 
+- **PR 可以用自己的 `nuget.config` 換掉 Action 裝的工具。** 安裝那一步在 workspace（PR 的內容）裡跑
+  `dotnet tool install`，NuGet 會讀到 PR 放的 `nuget.config`：指向自己的來源，就能裝上一支什麼都不稽核、
+  exit 0 的同名同版號假工具（釘了 `version` 也一樣），而且是在你的 job 裡執行 PR 的程式碼。
+  現在在 `$RUNNER_TEMP` 底下的空資料夾裡裝；CI 在 workspace 放一份壞的 `nuget.config` 照樣裝得起來。
 - **專案檔（`.csproj`／`.vbproj`／`.projitems`）的 DTD 實體會被展開。** 讀 `<Link>` 與共用專案時用的是
   `XDocument.Load(path)` 的預設設定 —— XAML 早就鎖了，專案檔沒有。實測 `Link="&lnk;"` 真的被解成實體的值。
   現在跟 XAML 同一套：`DtdProcessing = Prohibit`、`XmlResolver = null`、同一個巢狀深度上限；有 DTD 或太深的

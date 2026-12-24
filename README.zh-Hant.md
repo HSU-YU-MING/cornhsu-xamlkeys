@@ -228,6 +228,8 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 | `artifact-name` | `xamlkeys-report` | artifact 名稱；同一個 run 跑兩次時也是 PR 留言的標記與 code scanning 的 category |
 
 路徑放在 `--` 後面傳，資料夾名字長得像旗標也照樣當資料夾掃。
+工具在 checkout 外面的一個空資料夾裡安裝，所以 repo 裡的 `nuget.config`（PR 改得到）不會被讀；
+私有來源要放在 runner 的使用者層級 NuGet 設定裡。
 
 ### 直接用 CLI
 
