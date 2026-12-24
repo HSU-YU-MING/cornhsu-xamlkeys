@@ -294,11 +294,12 @@ public static class Zh
         ("## XamlKeys - resource key audit\n\n", "## XamlKeys 資源鍵稽核\n\n"),
 
         (":white_check_mark: **PASS**", ":white_check_mark: **通過**"),
-        (":warning: **NOT TRUSTWORTHY**", ":warning: **結果不能信**"),
-        (":x: **FAIL**", ":x: **不通過**"),
+        // 「沒通過」「結果不能信（exit 3）」跟 XamlFit 同一套字（2026-12-24 稽核：以前這支寫「不通過」）
+        (":warning: **NOT TRUSTWORTHY** (exit 3)", ":warning: **結果不能信**（exit 3）"),
+        (":x: **FAIL**", ":x: **沒通過**"),
 
-        ("@ - **@ fail**, @ warn, @ info - @ XAML file(s), @ dictionar(ies), @ key(s), @ reference(s); merged dictionaries resolved @/@ (@%)\n\n",
-         "@ —— **@ 筆 fail**、@ 筆 warn、@ 筆 info —— @ 個 XAML 檔、@ 本字典、@ 個鍵、@ 筆引用；合併進來的字典解得開 @/@（@%）\n\n"),
+        ("@ &middot; **@ fail**, @ warn, @ info &middot; @ XAML file(s), @ dictionar(ies), @ key(s), @ reference(s); merged dictionaries resolved @/@ (@%)\n\n",
+         "@ &middot; **@ 筆 fail**、@ 筆 warn、@ 筆 info &middot; @ 個 XAML 檔、@ 本字典、@ 個鍵、@ 筆引用；合併進來的字典解得開 @/@（@%）\n\n"),
 
         ("### What this run could not see\n\n", "### 這一次沒看到的東西\n\n"),
 
@@ -496,6 +497,9 @@ public static class Zh
 
         ("result is not trustworthy: @ lookup(s) that the recording resolved but this tool reports as dangling",
          "結果不能信：有 @ 次查找紀錄說解得開，而這支工具把它報成懸空"),
+
+        ("result is not trustworthy: no recorded lookup could be decided (every one was reported unknown or could not be evaluated)",
+         "結果不能信：紀錄到的查找一次都沒能判定（全部是匯出端說不知道，或評不了）"),
     ];
 
     private static readonly Lazy<(Regex Re, string Zh)[]> Notes =

@@ -223,7 +223,7 @@ public class RecordedLookupTests : IDisposable
                             "controlState":"default","translationMode":"real",
                             "size":{"width":800.0,"height":600.0},"scale":1.0},
              "controls":[{"id":"a","accessibility":{"state":"observed","name":"Save","role":"button"}},
-                         {"id":"b","resourceLookups":[]}]}
+                         {"id":"b","accessibility":{"state":"observed","name":"Cancel","role":"button"},"resourceLookups":[]}]}
             """.Replace("FP", JsonSerializer.Serialize(Fingerprint));
 
         using var input = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(noSection));
@@ -233,6 +233,7 @@ public class RecordedLookupTests : IDisposable
         // 「這個匯出端不記查找」與「這次一次都沒走到」是兩件事，收斂成一樣就看不出該修哪一邊。
         // ⚠ 控制項 a 必須帶另一段（這裡放 accessibility）—— 格式第 1.9 條要求每個控制項至少有一段量測，
         //   所以「完全沒有任何一段」的控制項根本不合法，不是這支工具要處理的狀態。
+        //   控制項 b 也一樣：只有一個空的 resourceLookups 不算量測（綱要 2026-12-24 起），所以也帶 accessibility。
         Assert.Equal(1, result.CountOf(LookupGap.NoLookupSection));
         Assert.Equal(1, result.CountOf(LookupGap.NoLookupReached));
         Assert.Empty(result.Violations);
@@ -423,7 +424,7 @@ public class RecordedLookupHostileInputTests : IDisposable
             .RootElement.GetProperty("fingerprint").GetRawText());
 
         var list = Path.Combine(_dir.FullName, "expectations.json");
-        File.WriteAllText(list, """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
+        File.WriteAllText(list, """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""");
 
         string[] tail = ["--expect-fingerprint", fingerprint, "--expectations", list];
         string[] args = flag is "--msbuild"

@@ -5,9 +5,10 @@
 **不認得的屬性是錯誤，不是忽略。** 打錯字的設定靜默失效，使用者會以為自己設了、
 實際上沒有 —— 那比沒有這個設定更糟。
 
-**自動撿到的設定檔會被印出來**（只在它真的放寬了結果時）。理由：在 CI 上掃一個 PR 的時候，
-那個檔案就是 PR 的內容，它可以把 `severities` 全部降成 `info` 把守門員靜靜關掉。
-不禁止，但一定要留下痕跡。用 `--config` 明確指定可以避免這件事。
+**自動撿到的設定檔會被印出來**（只在它真的改了某一個欄位時；空的 `{}` 不印）。理由：在 CI 上掃一個 PR 的時候，
+那個檔案就是 PR 的內容，它可以把 `severities` 全部降成 `info`、或寫 `dialect` 把合併優先序倒過來，
+把守門員靜靜關掉。不禁止，但一定要留下痕跡。用 `--config` 明確指定可以避免這件事。
+判斷的是**設定檔本身**：你自己下的 `--exclude`、`--min-coverage` 那些旗標不會被算到設定檔頭上。
 
 ---
 
@@ -45,7 +46,7 @@
 | `includeTests` | bool | `false` | 連測試專案與 fixture 資料夾一起掃。預設關：測試素材常常是**刻意寫壞的** XAML |
 | `usedAtRuntime` | string[] | `[]` | 視為「執行期會用到」的鍵樣式（結尾 `*` 萬用）。用來處理 `FindResource($"Icon{n}")` 這種組出來的鍵名。被蓋到的計入 `summary.suppressed` |
 | `exclude` | string[] | `[]` | 路徑**片段**比對（不是 glob）。內建的排除（`bin`、`obj`、`node_modules`、`packages`、`artifacts`、`TestResults`、點開頭的目錄）不需要寫 |
-| `externalDictionaries` | `{assembly, path}[]` | `[]` | 把第三方組件的字典指到**掃描範圍內**的目錄（vendored 的副本）；範圍外的路徑（含 `\\主機\分享`、絕對路徑、`../`）一律忽略 —— 設定檔是從被掃的 repo 撿的，不能讓它碰到範圍外。指得到就解析進來，覆蓋率與 `unused` 的可信度跟著升級；指不到維持 external（不是錯誤） |
+| `externalDictionaries` | `{assembly, path}[]` | `[]` | 把第三方組件的字典指到**掃描範圍內**的目錄（vendored 的副本）；範圍外的路徑（絕對路徑、`../`）一律忽略；網路或裝置路徑（開頭是分隔符、第二個字是分隔符或 `?`：`\\主機\分享`、`//主機/分享`、`\\?\UNC\…`、`\\.\…`、`\??\…`）是 exit 2 —— 設定檔是從被掃的 repo 撿的，不能讓它碰到範圍外。指得到就解析進來，覆蓋率與 `unused` 的可信度跟著升級；指不到維持 external（不是錯誤） |
 | `themeFiles.dark` / `.light` | string[] | `[]` | 把符合這些路徑片段的字典標成深／淺側。沒有 `ThemeDictionaries` 但用檔案分主題時用得上 |
 | `severities` | `{kind: level}` | 見下 | 逐類覆寫分級。kind 用 kebab-case，level 是 `fail`／`warn`／`info` |
 
@@ -70,11 +71,11 @@
 
 | 設定 | 痕跡 |
 |---|---|
-| 任何非預設值 | `summary.configOverrides: true` |
+| 任何非預設值（上表**每一個**欄位，含 `dialect`、`failOn`、`themeFiles`；`dialect` 寫得跟偵測結果一樣也算，因為它把偵測關掉了）。命令列旗標的覆寫也算 | `summary.configOverrides: true` |
 | `usedAtRuntime` 蓋到的鍵 | `summary.suppressed` |
 | `externalDictionaries` 解析成功 | `summary.coverage` 上升、`summary.externalSources` 變短 |
 | `includeTests` | `summary.testFilesExcluded` 變 0 |
-| 自動撿到的設定檔 | stderr 的一行 note |
+| 自動撿到的設定檔（改了任何一個欄位） | stderr 的一行 note |
 
 這不是為了防誰，是因為這個工具的 finding 會讓人去刪檔案 ——
 **「工具沒看到」與「看到了沒問題」必須分得開。**

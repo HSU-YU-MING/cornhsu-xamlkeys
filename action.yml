@@ -39,7 +39,7 @@ inputs:
     required: false
     default: ''
   min-coverage:
-    description: 'Fail the job (exit 3) when fewer than this percentage (0-100) of merged dictionaries could be resolved. Omit to use the config file''s minCoverage, else 80; 0 disables'
+    description: 'Fail the job (exit 3) when fewer than this percentage (0-100) of merged dictionaries could be resolved, or of XAML files could be parsed. Omit to use the config file''s minCoverage, else 80; 0 disables'
     required: false
     default: ''
   comment:
@@ -134,6 +134,16 @@ runs:
         #   - Windows runner 上 $HOME 是 Git Bash 的路徑，寫進 GITHUB_PATH 不可靠 —— RUNNER_TEMP 是 runner 自己的格式。
         dir="$RUNNER_TEMP/xamlkeys-tool"
         rm -rf -- "$dir"
+        # ⚠ 在 $RUNNER_TEMP 底下一個空資料夾裡裝，不在 workspace 裡裝（2026-12-24 稽核）：
+        #   NuGet 從目前的資料夾往上找 nuget.config，而 workspace 是 PR 的內容。PR 放一份 nuget.config
+        #   指向自己的來源，就能換掉 Cornhsu.XamlKeys —— 版本釘住也一樣（同名同版號，來源是它的）——
+        #   一支什麼都不稽核、exit 0 的假工具，而且是在這個 job 裡執行 PR 的程式碼。
+        #   $RUNNER_TEMP 不在 workspace 底下，往上走也碰不到 checkout 的檔案；使用者層級的
+        #   NuGet 設定（~/.nuget/NuGet/NuGet.Config、%APPDATA%\NuGet\NuGet.Config）照樣讀得到。
+        cwd="$RUNNER_TEMP/xamlkeys-install"
+        rm -rf -- "$cwd"
+        mkdir -p -- "$cwd"
+        cd -- "$cwd"
         if [ -n "$XK_VERSION" ]; then
           dotnet tool install --tool-path "$dir" Cornhsu.XamlKeys --version "$XK_VERSION"
         else

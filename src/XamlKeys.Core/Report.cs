@@ -349,14 +349,33 @@ public static class Report
 
     // ── MSBuild 診斷格式（給 Visual Studio 的錯誤清單） ─────────────────────
 
-    public static void WriteMsBuild(TextWriter o, AnalysisResult r)
+    /// <summary>MSBuild 診斷：結果不可信（exit 3）時加在最後的那一行。不是 finding 的種類，
+    /// 所以刻意不在 <c>XK00xx</c>（SARIF 規則 ID 的凍結範圍）裡，以後加新種類也撞不到。
+    /// 另外三支是 XC0003／XF0003／XA0003，這支的 XK0003 早就是 dangling-dynamic。</summary>
+    public const string UntrustworthyDiagnosticId = "XK0100";
+
+    /// <summary>
+    /// MSBuild 診斷（<c>--msbuild</c>）。四件套同一個形狀（2026-12-24 稽核之後）：
+    /// <list type="bullet">
+    /// <item>每一筆是 error 還是 warning <b>跟著 gate 走</b>（<c>--fail-on</c>），不是跟著嚴重度 ——
+    ///   以前 warn 級的永遠是 warning，<c>--fail-on warn</c> 擋下的那幾筆在 VS 的錯誤清單裡卻是黃的。</item>
+    /// <item>寫 baseline 的那一次不擋（exit 0），所以沒有 error。</item>
+    /// <item>exit 3 時最後多一行 <see cref="UntrustworthyDiagnosticId"/>：不然建置在「工具其實沒看到」時，
+    ///   錯誤清單是乾淨的。所以這要在判定之後才印。</item>
+    /// </list>
+    /// </summary>
+    public static void WriteMsBuild(TextWriter o, AnalysisResult r, int exitCode, bool writingBaseline = false)
     {
+        var gate = r.Config.FailOn;
         foreach (var f in r.Findings)
         {
             if (f.Severity == Severity.Info) continue;
-            var level = f.Severity == Severity.Fail ? "error" : "warning";
+            var level = !writingBaseline && f.Severity >= gate ? "error" : "warning";
             o.WriteLine($"{LineStart(f.Location.File)}({f.Location.Line}): {level} {RuleId(f.Kind)}: {OneLine(f.Message)}");
         }
+
+        if (exitCode == 3)
+            o.WriteLine($"XamlKeys : error {UntrustworthyDiagnosticId}: the result is not trustworthy (exit 3) -- see the reason on stderr");
     }
 
     // ── 文字輸出的消毒 ─────────────────────────────────────────────────────

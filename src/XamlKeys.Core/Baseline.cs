@@ -29,7 +29,8 @@ public sealed class Baseline
     {
         string text;
         try { text = File.ReadAllText(path); }
-        catch (IOException ex) { throw new ConfigException($"cannot read baseline '{path}': {ex.Message}"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new ConfigException($"cannot read baseline '{path}': {ex.Message}"); }
 
         JsonDocument doc;
         try { doc = JsonDocument.Parse(text); }
@@ -38,17 +39,31 @@ public sealed class Baseline
         using (doc)
         {
             var root = doc.RootElement;
-            var version = root.TryGetProperty("keyVersion", out var kv) && kv.TryGetInt32(out var v) ? v : 0;
+            // ⚠ 根不是物件時 TryGetProperty 丟 InvalidOperationException（未處理、退出碼不在 0–3）
+            if (root.ValueKind != JsonValueKind.Object)
+                throw new ConfigException("baseline root must be a JSON object (regenerate it with --write-baseline)");
+
+            var version = root.TryGetProperty("keyVersion", out var kv) && kv.ValueKind == JsonValueKind.Number &&
+                          kv.TryGetInt32(out var v) ? v : 0;
 
             if (version != CurrentKeyVersion)
                 throw new ConfigException(
                     $"baseline keyVersion {version} was written by a different version of the tool " +
                     $"(this build writes {CurrentKeyVersion}); regenerate it with --write-baseline");
 
+            // ⚠ entries 缺了、不是陣列、或裡面有不是字串的東西 → exit 2，跟設定檔同一條規矩。
+            //   以前默默當成空的：一條都不壓、exit 1，看起來像「收編過的債全部重新變紅」，
+            //   使用者得自己猜是 baseline 壞了（2026-12-24 稽核）。
+            const string Shape = "baseline 'entries' must be an array of strings (regenerate it with --write-baseline)";
+            if (!root.TryGetProperty("entries", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                throw new ConfigException(Shape);
+
             var entries = new HashSet<string>(StringComparer.Ordinal);
-            if (root.TryGetProperty("entries", out var arr) && arr.ValueKind == JsonValueKind.Array)
-                foreach (var e in arr.EnumerateArray())
-                    if (e.GetString() is { Length: > 0 } s) entries.Add(s);
+            foreach (var e in arr.EnumerateArray())
+            {
+                if (e.ValueKind != JsonValueKind.String) throw new ConfigException(Shape);
+                if (e.GetString() is { Length: > 0 } s) entries.Add(s);
+            }
 
             return new Baseline { KeyVersion = version, Entries = entries };
         }

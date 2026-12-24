@@ -155,7 +155,7 @@ public class ChineseTests
         //   那些跟著設定變的話，消費端得先知道使用者挑了哪個語言才讀得懂。
         var r = Everything();
         var msbuild = new StringWriter();
-        Report.WriteMsBuild(msbuild, r);
+        Report.WriteMsBuild(msbuild, r, exitCode: 3);   // 3：連「不可信」那一行一起過檢查
 
         foreach (var (what, text) in ((string, string)[])
                  [("json", Report.ToJson(r, "0.0.0-test", 0)),

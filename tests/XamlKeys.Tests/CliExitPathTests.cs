@@ -161,6 +161,24 @@ public class CliExitPathTests : IDisposable
         Assert.Contains("references inside them were not seen", err);
     }
 
+    [Fact] // --help 以前把 exit 3 講成「什麼都沒找到、或讀不到的字典太多」，漏了上面那一條（同一個 --min-coverage）
+    public void The_help_names_every_way_to_exit_three_and_what_min_coverage_floors()
+    {
+        var (exit, help, _) = Run("--help");
+        Assert.Equal(0, exit);
+
+        var lines = help.Replace("\r\n", "\n").Split('\n');
+        var three = string.Join(" ", lines.SkipWhile(l => !l.TrimStart().StartsWith("3  ", StringComparison.Ordinal))
+                                          .Take(2).Select(l => l.Trim()));
+        Assert.Contains("nothing found", three);
+        Assert.Contains("dictionaries unreadable", three);
+        Assert.Contains("fail to parse", three);
+
+        var floor = string.Join(" ", lines.SkipWhile(l => !l.TrimStart().StartsWith("--min-coverage", StringComparison.Ordinal))
+                                          .Take(2).Select(l => l.Trim()));
+        Assert.Contains("XAML files that must parse", floor);
+    }
+
     [Theory] // --min-coverage 也是剖析成功率的下限（docs/config-schema.md 寫的）；剛好等於下限算過
     [InlineData("50", 0)]
     [InlineData("50.1", 3)]
@@ -239,6 +257,157 @@ public class CliExitPathTests : IDisposable
         Assert.DoesNotContain("wrote baseline", stdout);
     }
 
+    // ── 2026-12-24 稽核：輸出路徑、--write-baseline、--msbuild、--exclude "" ──────────────
+
+    [Theory] // 輸出路徑的資料夾不存在 → exit 2，不替人建（四件套一致）。路徑寫錯時安靜地生一個資料夾比報錯更難查
+    [InlineData("--json")]
+    [InlineData("--sarif")]
+    [InlineData("--html")]
+    [InlineData("--md")]
+    [InlineData("--write-baseline")]
+    public void An_output_folder_that_does_not_exist_is_exit_two_and_is_not_created(string flag)
+    {
+        var missing = Path.Combine(Dir(), "no-such-folder");
+        var target = Path.Combine(missing, "out.file");
+
+        var (exit, stdout, err) = Run("--min-coverage", "0", flag, target, TestPaths.Demo);
+
+        Assert.Equal(2, exit);
+        Assert.False(Directory.Exists(missing), $"{flag} created the folder it was asked to write into");
+        Assert.Contains("does not exist", err);
+        Assert.DoesNotContain("XAML file(s)", stdout);   // 檢查在分析之前：連報告都還沒印
+    }
+
+    [Fact] // 輸出路徑本身是資料夾
+    public void An_output_path_that_is_a_folder_is_exit_two()
+    {
+        var (exit, _, err) = Run("--min-coverage", "0", "--json", Dir(), TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("is a folder", err);
+    }
+
+    [Fact] // 後面的報告寫不出去時，前面的 JSON 不能先落地：它會記著 exitCode 1，而行程是 exit 2
+    public void No_report_is_written_when_a_later_one_cannot_be()
+    {
+        var json = Path.Combine(Dir(), "r.json");
+        var md = Path.Combine(Dir(), "r.md");
+
+        var (exit, _, _) = Run("--min-coverage", "0", "--json", json, "--md", md, "--sarif", Unwritable("r.sarif"),
+                               TestPaths.Demo);
+
+        Assert.Equal(2, exit);
+        Assert.False(File.Exists(json), "the JSON report was written although the run ended with exit 2");
+        Assert.False(File.Exists(md), "the Markdown report was written although the run ended with exit 2");
+    }
+
+    // 拿不到寫入權（另一個程式開著那個檔）的那一條：只在檢查之後、寫的時候才知道。
+    // Windows 才擋得住（Linux 的 FileShare 只是建議）；CI 有 windows job
+    [WindowsFact]
+    public void A_report_that_is_locked_at_write_time_takes_the_others_with_it()
+    {
+        var json = Path.Combine(Dir(), "r.json");
+        var md = Path.Combine(Dir(), "r.md");
+        File.WriteAllText(md, "old");
+
+        int exit;
+        using (new FileStream(md, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            (exit, _, _) = Run("--min-coverage", "0", "--json", json, "--md", md, TestPaths.Demo);
+
+        Assert.Equal(2, exit);
+        Assert.False(File.Exists(json), "the JSON report was left behind with an exit code the run did not end with");
+        Assert.Equal("old", File.ReadAllText(md));
+    }
+
+    /// <summary>只在 Windows 上跑（理由寫在用到它的測試上）。</summary>
+    public sealed class WindowsFactAttribute : FactAttribute
+    {
+        public WindowsFactAttribute()
+        {
+            if (!OperatingSystem.IsWindows()) Skip = "only Windows enforces FileShare.None; CI's windows job runs this";
+        }
+    }
+
+    [Fact] // 結果不可信時寫 baseline，等於把「工具沒看到」凍成「沒有債」—— 之後每一筆都會被當成新的
+    public void An_untrustworthy_run_does_not_write_the_baseline()
+    {
+        var bl = Path.Combine(Dir(), "b.json");
+        var json = Path.Combine(Dir(), "r.json");
+
+        // 示範專案的合併字典解析率 66.7%，預設下限 80 → exit 3
+        var (exit, stdout, err) = Run("--write-baseline", bl, "--json", json, TestPaths.Demo);
+
+        Assert.Equal(3, exit);
+        Assert.False(File.Exists(bl), "an untrustworthy result was frozen into the baseline");
+        Assert.Contains("baseline not written", err);
+        Assert.DoesNotContain("wrote baseline", stdout);
+        Assert.Equal(3, JsonExitCode(json));   // 報告照寫，而且帶著真的退出碼
+    }
+
+    [Fact] // 可信的時候照舊寫（上面那條全紅也說明不了什麼的話，就是這條在顧）
+    public void A_trustworthy_run_still_writes_the_baseline()
+    {
+        var bl = Path.Combine(Dir(), "b.json");
+        var (exit, stdout, _) = Run("--min-coverage", "0", "--write-baseline", bl, TestPaths.Demo);
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(bl));
+        Assert.Contains("wrote baseline", stdout);
+    }
+
+    [Fact] // --msbuild 在 exit 3 時要多一行 error：不然 VS 的錯誤清單是乾淨的，建置在「工具其實沒看到」時安靜地過
+    public void MsBuild_says_the_result_is_not_trustworthy_on_exit_three()
+    {
+        var (exit, stdout, _) = Run("--msbuild", TestPaths.Demo);
+
+        Assert.Equal(3, exit);
+        var lines = stdout.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var last = lines.Last(l => l.Contains(" XK0", StringComparison.Ordinal));
+        Assert.Contains("error XK0100:", last);              // 在每一筆診斷之後（判定之後才印）
+        Assert.Contains("not trustworthy", last);
+        Assert.StartsWith("XamlKeys : ", last);              // MSBuild 認得的「沒有檔案」寫法
+        // 每一筆照 gate 分（同另外三支）：fail 級的照樣是 error，那一行是加在後面的
+        Assert.Contains(lines, l => l.Contains("): error XK0001:", StringComparison.Ordinal));
+    }
+
+    [Fact] // 退出碼不是 3 的時候沒有那一行
+    public void MsBuild_has_no_untrustworthy_line_when_the_result_can_be_trusted()
+    {
+        var (exit, stdout, _) = Run("--min-coverage", "0", "--msbuild", TestPaths.Demo);
+        Assert.Equal(1, exit);
+        Assert.DoesNotContain("XK0100", stdout);
+    }
+
+    [Fact] // error／warning 跟著 gate 走，不是跟著嚴重度：--fail-on warn 時 warn 級的也是 error
+    public void MsBuild_errors_follow_the_gate()
+    {
+        var (_, byDefault, _) = Run("--min-coverage", "0", "--msbuild", TestPaths.Demo);
+        Assert.Contains("): warning XK0003:", byDefault);    // dangling-dynamic 是 warn 級，預設 gate 不擋
+
+        var (exit, warnGate, _) = Run("--min-coverage", "0", "--fail-on", "warn", "--msbuild", TestPaths.Demo);
+        Assert.Equal(1, exit);
+        Assert.Contains("): error XK0003:", warnGate);
+        Assert.DoesNotContain("): warning XK0003:", warnGate);
+    }
+
+    [Fact] // 剛寫完 baseline 的那一次不擋（exit 0），所以沒有任何一筆是 error
+    public void MsBuild_has_no_errors_on_the_run_that_writes_the_baseline()
+    {
+        var bl = Path.Combine(Dir(), "b.json");
+        var (exit, stdout, _) = Run("--min-coverage", "0", "--write-baseline", bl, "--msbuild", TestPaths.Demo);
+        Assert.Equal(0, exit);
+        Assert.Contains("): warning XK0001:", stdout);
+        Assert.DoesNotContain(": error XK", stdout);
+    }
+
+    [Theory] // 空的片段會比對到每一個路徑：整個專案被排除。空白也一樣危險（任何帶空格的路徑）。四件套一致：exit 2
+    [InlineData("")]
+    [InlineData("  ")]
+    public void An_empty_exclude_fragment_is_exit_two(string fragment)
+    {
+        var (exit, _, err) = Run("--exclude", fragment, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("--exclude", err);
+    }
+
     // ── 設定檔與 baseline 的真實形狀 ─────────────────────────────────────────
 
     [Fact] // Windows 的記事本與 PowerShell 5.1 的 Out-File 會寫 BOM。拒收的話使用者會以為設定檔壞了
@@ -299,6 +468,85 @@ public class CliExitPathTests : IDisposable
         Assert.DoesNotContain("found in the scanned tree", errCfg);
     }
 
+    /// <summary>
+    /// 一個 WPF 應用程式引用 WinUI 才有的框架鍵：在 WPF 方言下是 fail 級的 dangling-static。
+    /// 設定檔寫 <c>dialect: winui</c> 就會把它變成「框架提供」—— 一行設定就能把 gate 關掉。
+    /// </summary>
+    private string WpfAppUsingAWinUiKey() => Tree(new()
+    {
+        ["App.csproj"] = AppProj,
+        ["App.xaml"] = $"<Application {Ns}><Application.Resources>" +
+                       "<SolidColorBrush x:Key=\"AccentBrush\" Color=\"#0A7\" />" +
+                       "</Application.Resources></Application>",
+        ["Main.xaml"] = $"<Window {Ns}><Grid Background=\"{{StaticResource AccentBrush}}\">" +
+                        "<TextBlock Foreground=\"{StaticResource TextFillColorPrimaryBrush}\" /></Grid></Window>",
+    });
+
+    private static bool ConfigOverrides(string json)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(json));
+        return doc.RootElement.GetProperty("summary").GetProperty("configOverrides").GetBoolean();
+    }
+
+    [Theory] // docs/config-schema.md：「任何非預設值 → configOverrides: true」。以前這三個看不到
+    [InlineData("""{ "dialect": "winui" }""")]
+    [InlineData("""{ "dialect": "wpf" }""")]   // 跟偵測結果一樣也算：它把偵測關掉了
+    [InlineData("""{ "failOn": "warn" }""")]
+    [InlineData("""{ "themeFiles": { "dark": ["Dark.xaml"] } }""")]
+    [InlineData("""{ "themeFiles": { "light": ["Light.xaml"] } }""")]
+    public void Every_non_default_config_value_shows_in_config_overrides(string config)
+    {
+        var cfg = Path.Combine(Dir(), "c.json");
+        File.WriteAllText(cfg, config);
+        var json = Path.Combine(Dir(), "r.json");
+
+        Run("--config", cfg, "--json", json, CleanProject());
+
+        Assert.True(ConfigOverrides(json), $"configOverrides stayed false for {config}");
+    }
+
+    [Fact] // 什麼都沒設：照舊是 false（不然上面那條全綠也說明不了什麼）
+    public void A_run_with_no_settings_has_no_config_overrides()
+    {
+        var json = Path.Combine(Dir(), "r.json");
+        Run("--json", json, CleanProject());
+        Assert.False(ConfigOverrides(json));
+    }
+
+    [Fact] // 被掃的樹裡的設定檔寫 dialect，fail 級的 dangling-static 就不見了 —— 這件事一定要講出來
+    public void A_dialect_in_the_scanned_trees_config_is_announced()
+    {
+        var plain = WpfAppUsingAWinUiKey();
+        var (exitPlain, _, _) = Run(plain);
+        Assert.Equal(1, exitPlain);   // 前提：沒有設定檔時它真的擋
+
+        var withCfg = WpfAppUsingAWinUiKey();
+        File.WriteAllText(Path.Combine(withCfg, "xamlkeys.config.json"), """{ "dialect": "winui" }""");
+        var json = Path.Combine(Dir(), "r.json");
+        var (exit, _, err) = Run("--json", json, withCfg);
+
+        Assert.Equal(0, exit);   // 設定檔真的改了判定（這就是為什麼一定要講）
+        Assert.Contains("found in the scanned tree", err);
+        Assert.True(ConfigOverrides(json));
+    }
+
+    [Theory] // 那句 note 講的是**設定檔**。使用者自己下的旗標不是設定檔改的，不能算到它頭上
+    [InlineData("--exclude", "zzz")]
+    [InlineData("--min-coverage", "0")]
+    [InlineData("--fail-on", "warn")]
+    [InlineData("--dialect", "winui")]
+    [InlineData("--include-tests", null)]
+    public void A_flag_of_the_users_own_is_not_blamed_on_the_trees_config(string flag, string? value)
+    {
+        var root = CleanProject();
+        File.WriteAllText(Path.Combine(root, "xamlkeys.config.json"), "{}");
+
+        string[] args = value is null ? [flag, root] : [flag, value, root];
+        var (_, _, err) = Run(args);
+
+        Assert.DoesNotContain("found in the scanned tree", err);
+    }
+
     [Fact] // 空的 entries 是合法的 baseline：一條都不壓
     public void An_empty_baseline_suppresses_nothing()
     {
@@ -309,20 +557,115 @@ public class CliExitPathTests : IDisposable
         Assert.Equal(1, exit);
     }
 
-    // entries 缺了或不是陣列：這條**只**守「不能變成全部壓掉」（fail closed）。
-    // ⚠ 刻意不釘 1 還是 2：現在是 1（Baseline.Load 默默當成空的），而設定檔的型別錯誤是 exit 2
-    //   （「打錯字的設定靜默失效」）。baseline 要不要比照是產品的決定，2026-12-24 稽核已回報，
-    //   不在測試裡先替它選邊。只收 1 或 2 —— 崩潰（未處理例外）的退出碼不是這兩個，照樣會紅。
+    // entries 缺了、不是陣列、或裡面有不是字串的東西：exit 2，跟設定檔的型別錯誤同一條規矩
+    // （「打錯字的設定靜默失效」）。以前這裡默默當成空的 baseline —— 一條都不壓、exit 1，
+    // 看起來像「已收編的債全部重新變紅」，使用者要猜是哪裡壞了。2026-12-24 稽核之後定成 exit 2。
+    // ⚠ 這條也守「不能變成全部壓掉」：exit 2 本來就不是 0。
     [Theory]
     [InlineData("""{ "keyVersion": 1 }""")]
     [InlineData("""{ "keyVersion": 1, "entries": "everything" }""")]
-    public void A_baseline_with_malformed_entries_never_suppresses_everything(string baseline)
+    [InlineData("""{ "keyVersion": 1, "entries": [1] }""")]
+    [InlineData("""{ "keyVersion": 1, "entries": [null] }""")]
+    [InlineData("""[]""")]
+    [InlineData("""1""")]
+    public void A_malformed_baseline_is_an_input_error(string baseline)
     {
         var bl = Path.Combine(Dir(), "b.json");
         File.WriteAllText(bl, baseline);
 
-        var (exit, _, _) = Run("--min-coverage", "0", "--baseline", bl, TestPaths.Demo);
-        Assert.True(exit is 1 or 2, $"expected 1 (findings kept) or 2 (input error), got {exit}");
+        var (exit, _, err) = Run("--min-coverage", "0", "--baseline", bl, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("baseline", err);
+        Assert.DoesNotContain("Unhandled exception", err);
+    }
+
+    // externalDictionaries 的路徑是網路或裝置路徑 → exit 2（2026-12-24，四件套同一條規則）。設定檔可以是被掃的 PR 帶來的。
+    // 開頭是分隔符、第二個字是分隔符或 ?：只看「開頭兩個分隔符」的話 \??\UNC\… 會漏掉。
+    // 組合後的完整路徑另外由 SourceResolver 的掃描根白名單擋（HostileInputTests）。
+    [Theory]
+    [InlineData(@"\\evil-host\share")]
+    [InlineData(@"//evil-host/share")]
+    [InlineData(@"\\?\UNC\evil-host\share")]
+    [InlineData(@"\??\UNC\evil-host\share")]
+    [InlineData(@"\\.\UNC\evil-host\share")]
+    [InlineData(@"\\.\pipe\x")]
+    public void A_network_or_device_path_in_external_dictionaries_is_exit_two(string hostile)
+    {
+        var dir = Dir();
+        File.WriteAllText(Path.Combine(dir, "App.xaml"), "<Application xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" />");
+        File.WriteAllText(Path.Combine(dir, "xamlkeys.config.json"),
+            System.Text.Json.JsonSerializer.Serialize(new { externalDictionaries = new[] { new { assembly = "Vendor", path = hostile } } }));
+
+        var (exit, _, err) = Run("--min-coverage", "0", dir);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("network or device path", err);
+    }
+
+    [Theory] // 合法的寫法照收：相對路徑（含 ./ 與 ../ 開頭）、磁碟代號開頭的絕對路徑（之後由掃描根白名單決定用不用）
+    [InlineData("vendor/Themes", false)]
+    [InlineData("./vendor", false)]
+    [InlineData("../vendor", false)]
+    [InlineData(@"C:\vendor", false)]
+    [InlineData("/opt/vendor", false)]
+    [InlineData(@"\vendor", false)]
+    [InlineData(@"\\h\s", true)]
+    [InlineData("//h/s", true)]
+    [InlineData(@"\??\UNC\h\s", true)]
+    [InlineData(@"/?/x", true)]
+    public void Only_network_and_device_shapes_are_refused(string path, bool refused) =>
+        Assert.Equal(refused, XamlKeys.Core.Config.LooksLikeNetworkOrDevicePath(path));
+
+    // 設定檔的值型別錯：以前是未處理的 InvalidOperationException（Windows 上退出碼 -532462766），
+    // 不在 0–3 之內。自動撿到的設定檔來自被掃的 PR，所以 PR 作者可以讓工具崩潰、不出任何報告。
+    [Theory]
+    [InlineData("""{ "severities": { "unused": 1 } }""")]
+    [InlineData("""{ "severities": { "unused": null } }""")]
+    [InlineData("""{ "externalDictionaries": [1] }""")]
+    [InlineData("""{ "externalDictionaries": ["x"] }""")]
+    [InlineData("""{ "externalDictionaries": [{ "assembly": 5, "path": "a" }] }""")]
+    [InlineData("""{ "externalDictionaries": [{ "assembly": "A", "path": [] }] }""")]
+    [InlineData("""{ "themeFiles": { "dark": 1 } }""")]
+    [InlineData("""{ "themeFiles": { "dusk": ["x"] } }""")]
+    public void A_wrongly_typed_config_is_exit_two_not_a_crash(string config)
+    {
+        var cfg = Path.Combine(Dir(), "c.json");
+        File.WriteAllText(cfg, config);
+
+        var (exit, _, err) = Run("--config", cfg, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.DoesNotContain("Unhandled exception", err);
+
+        // 同一份放進被掃的樹裡（自動撿到的那條路）
+        var root = CleanProject();
+        File.WriteAllText(Path.Combine(root, "xamlkeys.config.json"), config);
+        var (exitAuto, _, errAuto) = Run(root);
+        Assert.Equal(2, exitAuto);
+        Assert.DoesNotContain("Unhandled exception", errAuto);
+    }
+
+    [Fact] // --config 指到資料夾：讀檔丟的是 UnauthorizedAccessException，以前沒人接
+    public void A_config_path_that_is_a_folder_is_exit_two_not_a_crash()
+    {
+        var folder = Dir();
+
+        var (exit, _, err) = Run("--config", folder, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("cannot read config", err);
+        Assert.DoesNotContain("Unhandled exception", err);
+
+        // --rules 那條路也讀設定檔
+        var (rulesExit, _, rulesErr) = Run("--rules", "--config", folder);
+        Assert.Equal(2, rulesExit);
+        Assert.Contains("cannot read config", rulesErr);
+    }
+
+    [Fact] // --baseline 指到資料夾
+    public void A_baseline_path_that_is_a_folder_is_exit_two()
+    {
+        var (exit, _, err) = Run("--min-coverage", "0", "--baseline", Dir(), TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.DoesNotContain("Unhandled exception", err);
     }
 
     [Fact] // baseline 的 keyVersion 對不上（含整個缺）是 exit 2，並且叫人重產

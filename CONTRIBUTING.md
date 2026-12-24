@@ -32,8 +32,14 @@
 
 ## 本機驗證
 
+跟 CI（`.github/workflows/ci.yml`）同一組，再加一支 CI 不跑的：
+
 ```bash
+dotnet format XamlKeys.slnx --verify-no-changes   # CI 的 format job
 dotnet test XamlKeys.slnx
-./scripts/verify-readme-sample.ps1
-./scripts/verify-baselines.ps1
+./scripts/verify-readme-sample.ps1                # README 的示範輸出
+./scripts/verify-screen-sample.ps1                # 兩份 README 的畫面查找示範輸出
+bash scripts/verify-readme-facts.sh               # README 的 Action 範例釘的版本 = CHANGELOG 最新版
+bash scripts/verify-shared-format.sh              # 共用畫面格式跟上游（XamlAudit）逐位元組相同
+./scripts/verify-baselines.ps1                    # CI 不跑：維護者自己的專案（-Root 指到它們所在的資料夾）
 ```

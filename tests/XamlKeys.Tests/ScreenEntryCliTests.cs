@@ -22,7 +22,7 @@ public class ScreenEntryCliTests : IDisposable
         "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
 
     private const string DefaultExpectations =
-        """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""";
+        """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"]}}""";
 
     private readonly List<DirectoryInfo> _dirs = [];
 
@@ -126,7 +126,7 @@ public class ScreenEntryCliTests : IDisposable
     public void A_list_asking_for_an_unknown_rule_is_exit_two_even_when_the_fingerprint_is_wrong()
     {
         var c = Make(Lookup("AccentBrush", "Found"),
-            expectations: """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves","no-such-rule"]}}""");
+            expectations: """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves","no-such-rule"]}}""");
         File.WriteAllText(c.Fingerprint, Fingerprint.Replace("1111111111111111111111111111111111111111", new string('b', 40)));
 
         var (exit, _, err) = Run(c.Args());
@@ -137,11 +137,28 @@ public class ScreenEntryCliTests : IDisposable
         Assert.DoesNotContain("fingerprint", err);
     }
 
+    // 2026-12-24 起（四件套一致）：清單缺 requiredControls、缺 scenarioFormatVersion、版本不是 1 → exit 2。
+    // ⚠ 缺 requiredControls 以前是 exit 0 加一句說明 —— 漏寫那一段的清單擋不住短紀錄，而那是這份檔存在的唯一理由
+    [Theory]
+    [InlineData("""{"scenarioFormatVersion":1,"scenario":"preferences"}""", "needs 'requiredControls'")]
+    [InlineData("""{"scenario":"preferences","requiredControls":["grid"]}""", "needs 'scenarioFormatVersion'")]
+    [InlineData("""{"scenarioFormatVersion":2,"scenario":"preferences","requiredControls":["grid"]}""", "is not one this version reads")]
+    public void A_list_missing_what_the_schema_requires_is_exit_two(string list, string says)
+    {
+        var c = Make(Lookup("AccentBrush", "NotFound"), expectations: list);
+
+        var (exit, stdout, err) = Run(c.Args());
+
+        Assert.Equal(2, exit);                       // 不是 1：那筆 NotFound 不該被拿來判
+        Assert.Contains(says, err);
+        Assert.Equal("", stdout);
+    }
+
     [Fact] // 別支工具那幾欄刻意不碰：一張表四支共用，加一條別支的規則這支不能就不跑了
     public void Rules_listed_for_the_other_tools_are_not_this_tools_business()
     {
         var c = Make(Lookup("AccentBrush", "Found"),
-            expectations: """{"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"],"XamlFit":["something-only-xamlfit-has"]}}""");
+            expectations: """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid"],"requiredRules":{"XamlKeys":["resource-key-resolves"],"XamlFit":["something-only-xamlfit-has"]}}""");
 
         var (exit, _, _) = Run(c.Args());
         Assert.Equal(0, exit);
@@ -191,7 +208,7 @@ public class ScreenEntryCliTests : IDisposable
     public void A_missing_required_control_is_exit_three_and_beats_a_violation()
     {
         var c = Make(Lookup("AccentBrush", "NotFound"),
-            expectations: """{"scenario":"preferences","requiredControls":["grid","save-button","save-button"]}""");
+            expectations: """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":["grid","save-button","save-button"]}""");
 
         var (exit, _, err) = Run(c.Args());
 
@@ -201,6 +218,20 @@ public class ScreenEntryCliTests : IDisposable
         Assert.Contains("missing 1 control(s)", err);
         Assert.Contains("requires: save-button", err);
         Assert.DoesNotContain("save-button, save-button", err);
+    }
+
+    // 一次都沒判定到：exit 3，而且 stderr 要說為什麼（2026-12-24 稽核：以前一個字都沒有，
+    // 使用者只看得到 stdout 的「decided: 0.0%」，猜不到那就是 exit 3 的理由）
+    [Fact]
+    public void Deciding_nothing_is_exit_three_and_says_why()
+    {
+        var c = Make(Lookup("Mystery", "Unknown"));
+
+        var (exit, stdout, err) = Run(c.Args());
+
+        Assert.Equal(3, exit);
+        Assert.Contains("decided: 0.0%", stdout);
+        Assert.Contains("result is not trustworthy: no recorded lookup could be decided", err);
     }
 
     // 掃描根底下沒有 XAML：紀錄說 Found 也不能 exit 0。靜態引用接不回原始碼位置，
@@ -333,12 +364,13 @@ public class ScreenEntryCliTests : IDisposable
 
     // ── exit 0 的那幾條要講出它沒守什麼 ──────────────────────────────────────
 
-    // 清單沒寫 requiredControls 不是輸入錯誤（上游沒宣告它必填），但第一行一定要講出來：
+    // 清單明寫 requiredControls: [] 不是輸入錯誤（綱要的 minItems 是 0），但第一行一定要講出來：
     // 沒有東西在擋短紀錄。不說，使用者會以為那道門有在守
     [Fact]
     public void A_list_without_required_controls_passes_but_says_nothing_checks_for_a_short_recording()
     {
-        var c = Make(Lookup("AccentBrush", "Found"), expectations: """{"scenario":"preferences"}""");
+        var c = Make(Lookup("AccentBrush", "Found"),
+                     expectations: """{"scenarioFormatVersion":1,"scenario":"preferences","requiredControls":[]}""");
 
         var (exit, stdout, _) = Run(c.Args());
 
@@ -465,6 +497,12 @@ public class ScreenEntryCliTests : IDisposable
         Assert.Equal(expectedExit, exit);
         if (expectedExit != 1) Assert.DoesNotContain("!! FAIL", stdout);
         Assert.DoesNotContain("lookup-disagrees", stdout);
-        Assert.DoesNotContain("not trustworthy", err);
+        // exit 3 的那幾份只能是「一次都沒判定到」那個理由（2026-12-24 起它會印出來），不能是別的門
+        var reasons = err.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Contains("not trustworthy")).ToList();
+        if (expectedExit == 3)
+            Assert.Equal(["result is not trustworthy: no recorded lookup could be decided " +
+                          "(every one was reported unknown or could not be evaluated)"], reasons);
+        else
+            Assert.Empty(reasons);
     }
 }

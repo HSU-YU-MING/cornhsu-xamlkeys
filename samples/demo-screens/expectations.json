@@ -1,4 +1,5 @@
 {
+  "scenarioFormatVersion": 1,
   "scenario": "main-window",
   "requiredControls": [
     "page-background",

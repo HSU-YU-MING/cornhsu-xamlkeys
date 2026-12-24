@@ -24,6 +24,13 @@ PATTERNS=('/**/*.xaml' '/**/*.axaml' '/**/*.cs' '/**/*.vb' '/**/*.cpp' '/**/*.h'
           '/**/LICENSE' '/**/*.sln')
 mkdir -p "$CLONES" "$OUT"
 
+# ⚠ 只給名稱時，**沒跑的那些**上一輪的報告也要清掉（2026-12-24 稽核）：corpus-compare 會逐列讀 docs/corpus.tsv，
+#   留著的舊報告會被當成這一輪量到的，然後印「沒有差異」—— 那些專案這一輪根本沒跑。
+#   清掉之後它們在比對裡是「no output」，算進缺漏，是實話。
+tail -n +2 "$TSV" | tr -d '\r' | cut -f1 | while IFS= read -r name; do
+  if [ -n "$name" ]; then rm -f "$OUT/$name.json" "$OUT/$name.txt" "$OUT/$name.exit"; fi
+done
+
 tail -n +2 "$TSV" | tr -d '\r' | while IFS=$'\t' read -r name repo commit _; do
   if [ $# -gt 0 ] && ! printf '%s\n' "$@" | grep -qx "$name"; then continue; fi
   dir="$CLONES/$name"

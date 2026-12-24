@@ -7,6 +7,95 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
+## [Unreleased]
+
+2026-12-24 全面稽核找到的問題，一次修完。
+
+### Upgrading
+
+- **`summary.configOverrides` 會比以前常是 `true`。** 設定檔（或命令列）寫了 `dialect`、`failOn`、`themeFiles`
+  的話，它現在也算「有非預設設定」。被掃的樹裡自動撿到的設定檔寫了這幾個欄位，stderr 也會印那句
+  `note: using '…' found in the scanned tree`。結果（finding 與退出碼）不變。
+- **壞掉的 baseline 現在是 exit 2，不再默默當成空的。** `entries` 缺了、不是陣列、或裡面有不是字串的
+  東西（以及根本不是 JSON 物件的 baseline）以前一條都不壓、exit 1；現在是 exit 2 並說
+  「regenerate it with --write-baseline」。`--write-baseline` 寫出來的檔一直都是對的形狀，手改過的才會碰到。
+- **`themeFiles` 裡不認得的鍵現在是 exit 2**（例如打錯字的 `"drak"`），跟頂層不認得的屬性同一條規矩。
+- **`--rules` 只收 `--config` 與 `--lang`。** `--min-coverage`、`--fail-on`、`--dialect`、`--include-tests`、
+  `--show-info`、`--expect-fingerprint`、`--expectations` 以前被靜靜忽略（exit 0），現在是 exit 2
+  （四件套一致）。想在目錄裡看別的門檻，用 `--config`。
+- **結果不可信（exit 3）時 `--write-baseline` 不再寫檔**，改印 `baseline not written`（四件套一致）。
+  以前照寫、然後 exit 3 —— 把「工具沒看到」凍成「沒有債」，下一次每一筆都被當成新的。
+  CI 上如果你靠 exit 3 那一次產 baseline，先讓結果可信（或明寫 `--min-coverage`）再產。
+- **輸出路徑的資料夾不存在是 exit 2，不再替你建**（`--json`、`--sarif`、`--html`、`--md`、`--write-baseline`；
+  四件套一致）。`--json out/r.json` 而 `out/` 不存在的話，先建好資料夾。檢查在分析之前，所以很快就失敗。
+- **報告檔全部一起寫、或一份都不寫。** 任何一份拿不到寫入權（唯讀、被別的程式開著）就 exit 2、
+  其他的也不寫。以前前面的 JSON 已經落地（記著 `exitCode: 1`），行程卻是 exit 2。
+- **`--msbuild`：error／warning 跟著 gate 走**（`--fail-on warn` 擋下的 warn 級是 error），寫 baseline 的那一次
+  沒有 error，exit 3 時最後多一行 `XamlKeys : error XK0100: the result is not trustworthy (exit 3)`
+  （另外三支的 XC0003／XF0003／XA0003；這支的 XK0003 早就是 dangling-dynamic，所以挑了 `XK00xx` 之外的號碼）。
+  在 VS 錯誤清單或建置 log 上 match 診斷的，要認得這一行。
+- **`--screen` 的情境清單：缺 `requiredControls`、缺 `scenarioFormatVersion`、或版本不是 1 都是 exit 2**
+  （照共用的 `schemas/scenario.schema.json`；四件套一致）。以前缺 `requiredControls` 是 exit 0 加一句
+  「沒有東西在擋短紀錄」，`scenarioFormatVersion` 根本不讀。舊清單補上 `"scenarioFormatVersion": 1`；
+  真的什麼控制項都不要求的話，明寫 `"requiredControls": []`（照舊 exit 0，第一行照舊說出來）。
+- **Action 在 `$RUNNER_TEMP` 底下的空資料夾裡安裝工具，不再讀 repo 裡的 `nuget.config`。** 靠 repo 的 `nuget.config`
+  指到私有來源裝工具的，改放到 runner 的使用者層級 NuGet 設定（`~/.nuget/NuGet/NuGet.Config`、
+  `%APPDATA%\NuGet\NuGet.Config`）。理由見下面 Security。
+- **設定檔 `externalDictionaries` 的路徑是網路或裝置路徑時是 exit 2**（開頭是分隔符、第二個字是分隔符或 `?`：
+  `\\host\share`、`//host/share`、`\\?\UNC\…`、`\\.\…`、`\??\…`；四件套同一條規則）。以前這些被忽略（維持 external）——
+  也從來沒碰到網路：組合後的完整路徑在任何檔案系統呼叫之前就被「只收掃描根底下」那道白名單擋掉，這一點沒變。
+- **`--exclude ""`（與只有空白的值）是 exit 2**（四件套一致）。比對是「路徑含有這段」，空字串會排除整個專案。
+
+### Fixed
+
+- **被掃的樹裡的設定檔寫 `dialect`，工具一句都不講**（`Config.HasOverrides`）。
+  WPF 專案引用 WinUI 才有的框架鍵（`{StaticResource TextFillColorPrimaryBrush}`）是 fail 級的
+  `dangling-static`；PR 自帶一份只寫 `{ "dialect": "winui" }` 的 `xamlkeys.config.json`，
+  那個鍵就變成「框架提供」、exit 1 變 exit 0 —— 而「found in the scanned tree」那句 note 與
+  `summary.configOverrides` 都看不到它（`failOn`、`themeFiles` 也一樣漏了）。
+  `docs/config-schema.md` 寫的「任何非預設值 → `configOverrides: true`」現在是實話。
+- **那句 note 會把你自己的旗標算到設定檔頭上。** 一個 `{}` 的設定檔加上 `--exclude zzz`
+  就印「它改了設定」。現在只看設定檔本身。
+- **型別寫錯的設定檔或 baseline 會讓工具崩潰**（未處理例外，Windows 上退出碼 -532462766，不在 0–3 之內）：
+  `{"severities":{"unused":1}}`、`{"externalDictionaries":[1]}`、`[]` 當 baseline、`--config` 指到資料夾……
+  現在一律 exit 2、訊息指到欄位。自動撿到的設定檔來自被掃的 PR，所以以前 PR 作者可以讓稽核崩潰、
+  一份報告都不出（閘門仍是紅的，不是假綠燈，但「2 = 設定或輸入錯誤」那條約定破了）。
+- **`--rules --min-coverage 50` 照印「At least 80%」**：目錄跟同一組旗標實際跑出來的 gate 不一樣，
+  README 卻說分析用的輸入一律拒收。見上面 Upgrading。
+- **不可信的理由把門檻四捨五入成整數**：`--min-coverage 85.5` 印成「minimum 86%」，而 `--rules` 印 85.5%。
+  現在兩邊都印 85.5%。
+- **`--rules` 還說「四件套裡只有這一支讀得比 WPF 多」**（中英都是）。兩份 README 在 #41 就改掉了 ——
+  另外三支現在也讀 WinUI／Avalonia／MAUI；這支是唯一連 Xamarin.Forms 都讀的。
+- **中文的 `--rules` 印出字面的 Markdown `**`**（主控台不是 Markdown）。改用「」強調。
+- **`--help`、`--rules` 把 exit 3 講得太窄**：漏了「XAML 檔讀不進來的太多」那一道（同一個 `--min-coverage`）。
+  `--help`、`--rules`、兩份 README 的選項說明與 Action 的 `min-coverage` 說明都補上了。
+- **JSON 報告記著 `exitCode: 1`，行程卻是 exit 2**（後面的 `--sarif`／`--html`／`--md` 寫不出去時）。見上面 Upgrading；
+  `docs/report.schema.json` 的 `exitCode` 現在寫明只會是 0、1、3。
+- **Markdown 報告第 3 行（XamlAudit 合併留言那張表的一格）跟另外三支不同形狀。** 現在是
+  `:x: **FAIL** &middot; **1 fail**, 0 warn, 0 info &middot; …`，exit 3 寫 `:warning: **NOT TRUSTWORTHY** (exit 3)`，
+  其他碼照實寫 `exit N`；中文跟 XamlFit 同一套字（「沒通過」「結果不能信（exit 3）」，以前寫「不通過」）。
+  另外三支用 emoji 與 `·`；這支的輸出一律 ASCII，所以用 GitHub 短碼與 `&middot;`，在留言裡算繪出來一樣。
+  拿 `:x: **FAIL**` grep 的照樣對得上；拿 ` - **` 當分隔切欄的要改。
+- **`--screen` 一次都沒判定到時，exit 3 卻一個字理由都沒有。** 現在 stderr 印
+  `result is not trustworthy: no recorded lookup could be decided (...)`（`--lang zh-Hant` 有中文）。
+- **`--only` 之下 `summary.unusedDefinitions` 與結尾「the N unused finding(s) cover M definition(s)」還是全專案的數字**，
+  `--only` 一個沒有 unused 的資料夾也會印「the 0 unused finding(s) cover 22 definition(s)」。現在跟著留下來的 finding 縮
+  （同 baseline 濾掉時的算法）。解析率、檔數、鍵數這些計數器照舊不縮。
+- **`--msbuild` 在 exit 3 時一行「不可信」都沒有，而且在判定退出碼之前就印**，VS 的錯誤清單是乾淨的。見上面 Upgrading。
+
+### Security
+
+- **PR 可以用自己的 `nuget.config` 換掉 Action 裝的工具。** 安裝那一步在 workspace（PR 的內容）裡跑
+  `dotnet tool install`，NuGet 會讀到 PR 放的 `nuget.config`：指向自己的來源，就能裝上一支什麼都不稽核、
+  exit 0 的同名同版號假工具（釘了 `version` 也一樣），而且是在你的 job 裡執行 PR 的程式碼。
+  現在在 `$RUNNER_TEMP` 底下的空資料夾裡裝；CI 在 workspace 放一份壞的 `nuget.config` 照樣裝得起來。
+- **發版 workflow 把 step output 直接貼進 `run:`**（版本字串、NuGet 臨時金鑰）。改成經由 `env:` 進 shell；
+  `HostileInputTests` 現在連兩支 workflow 一起掃。job 沒有拆、步驟順序沒動。
+- **專案檔（`.csproj`／`.vbproj`／`.projitems`）的 DTD 實體會被展開。** 讀 `<Link>` 與共用專案時用的是
+  `XDocument.Load(path)` 的預設設定 —— XAML 早就鎖了，專案檔沒有。實測 `Link="&lnk;"` 真的被解成實體的值。
+  現在跟 XAML 同一套：`DtdProcessing = Prohibit`、`XmlResolver = null`、同一個巢狀深度上限；有 DTD 或太深的
+  專案檔跳過不讀（它連進來的字典變成解析不到的合併，覆蓋率那道門看得到）。SECURITY.md 一併寫明。
+
 ## [0.6.0] - 2026-12-17
 
 ### Added

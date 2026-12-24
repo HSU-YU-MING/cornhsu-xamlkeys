@@ -166,9 +166,7 @@ public sealed partial class SourceResolver
 
     private void ReadLinks(string proj, string dir)
     {
-        System.Xml.Linq.XDocument doc;
-        try { doc = System.Xml.Linq.XDocument.Load(proj); }
-        catch (Exception e) when (e is IOException or System.Xml.XmlException or UnauthorizedAccessException) { return; }
+        if (LoadProjectXml(proj) is not { } doc) return;
 
         var props = ReadProperties(doc, dir);
         foreach (var item in doc.Descendants())
@@ -224,11 +222,43 @@ public sealed partial class SourceResolver
         }
     }
 
+    /// <summary>
+    /// 讀專案檔（.csproj／.vbproj／.projitems）成 XML。讀不了、有 DTD、巢狀太深都回 null（呼叫端當成沒有連結）。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 專案檔跟 XAML 一樣是**別人的 repo** 裡的檔（CI 上掃 PR）。0.6.0 以前這裡用 <c>XDocument.Load(path)</c>，
+    ///   預設設定會展開內部 DTD 實體 —— 2026-12-24 稽核實測：<c>Link="&amp;lnk;"</c> 真的被解成實體的值。
+    ///   跟 XamlScanner 同一套鎖法：DtdProcessing.Prohibit、XmlResolver = null、先量深度再載入。
+    ///   MSBuild 自己也不收 DTD，所以合法的專案檔不會因此讀不進來。
+    /// ⚠ 被拒的專案檔不算進 parseErrors：它不是被稽核的 XAML。後果是它的 Link／共用專案沒被認出來，
+    ///   那些合併會變成解析不到 —— 在合併解析率（exit 3 那道門）上看得到，不是安靜的。
+    /// </remarks>
+    internal static System.Xml.Linq.XDocument? LoadProjectXml(string path)
+    {
+        var settings = new System.Xml.XmlReaderSettings
+        {
+            DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+            XmlResolver = null,
+        };
+        try
+        {
+            using (var probe = System.Xml.XmlReader.Create(path, settings))
+                while (probe.Read())
+                    if (probe.NodeType == System.Xml.XmlNodeType.Element && probe.Depth >= XamlScanner.MaxElementDepth)
+                        return null;
+
+            using var reader = System.Xml.XmlReader.Create(path, settings);
+            return System.Xml.Linq.XDocument.Load(reader);
+        }
+        catch (Exception e) when (e is IOException or System.Xml.XmlException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     private void ReadSharedItems(string itemsFile, string importingDir)
     {
-        System.Xml.Linq.XDocument doc;
-        try { doc = System.Xml.Linq.XDocument.Load(itemsFile); }
-        catch (Exception e) when (e is IOException or System.Xml.XmlException or UnauthorizedAccessException) { return; }
+        if (LoadProjectXml(itemsFile) is not { } doc) return;
 
         var itemsDir = Path.GetDirectoryName(itemsFile)!;
         var props = ReadProperties(doc, itemsDir);

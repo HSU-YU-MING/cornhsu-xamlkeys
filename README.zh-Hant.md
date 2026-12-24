@@ -8,8 +8,9 @@
 
 [English](README.md)
 
-`{StaticResource}` 指向一個不存在的鍵，執行期會丟例外。同一本字典裡放兩個一樣的 `x:Key`，
-載入時 parser 一樣會丟錯 —— 而**這兩件事編譯器都不檢查**。
+`{StaticResource}` 指向一個不存在的鍵，執行期會丟例外，而**編譯器不檢查這件事**。
+獨立字典檔裡放兩個一樣的 `x:Key`，載入時 parser 一樣會丟錯 —— 編譯器只在重複的鍵寫在
+同一個編譯的檔裡時擋下來（`MC3020`）。
 被合併順序默默蓋掉的鍵會一直畫錯顏色。沒人用的鍵會一直躺在那裡，直到有人刪錯那一個。
 
 XamlKeys 解析你的 XAML，算出**每一個引用實際上會解析到哪一份定義**，有問題就讓 CI 紅燈。
@@ -99,7 +100,7 @@ xamlkeys src --html xamlkeys-report.html
 | 0 | 通過 |
 | 1 | 有達到 gate 的 finding |
 | 2 | 用法、設定或輸入檔錯誤 |
-| 3 | 結果不可信（什麼都沒掃到、太多字典讀不到，或太多 XAML 檔解析失敗） |
+| 3 | 結果不可信（什麼都沒掃到、太多字典讀不到，或太多 XAML 檔解析失敗）。加 `--msbuild` 時多一行 `error XK0100` |
 
 ## 導入既有專案
 
@@ -119,6 +120,10 @@ xamlkeys src --baseline xamlkeys-baseline.json --write-baseline xamlkeys-baselin
 ```
 
 baseline 的比對鍵**刻意不含行號** —— 否則一次格式化就讓整份失效。
+
+結果不可信（exit 3）的那一跑**不寫 baseline**：會印 `baseline not written`，檔案維持原樣。
+把「工具沒看到」凍成「沒有債」的話，下一次每一筆都會被當成新的。報告檔（`--json`、`--sarif`、`--html`、`--md`、
+`--write-baseline`）是全部一起寫、或一份都不寫；資料夾不存在是 exit 2，不會替你建。
 
 要豁免單一個鍵（理由必填，而且被壓掉的項目會計入 summary）。標記與元素之間可以隔別的註解，
 不能隔別的元素或文字。沒寫理由、或停在文字、被註解掉的元素前面的標記沒有作用，而且會列出來：
@@ -172,13 +177,14 @@ cross-checked: 100.0% of the decided lookups (2 of 2) had a static reference to 
 自己指名；紀錄少一個就是 exit 3。指紋擋不到這件事：它記的是 commit、匯出器與輸入檔的
 雜湊，所以一份短紀錄的指紋可以完全對得上。
 
-清單裡完全沒有點名必要控制項時，報告第一行會說出來 —— 那表示沒有東西在擋短紀錄，
-這件事應該看得到，而不是靠你假設。
+清單一定要有 `scenarioFormatVersion`（1）、`scenario` 與 `requiredControls`，照共用的
+`schemas/scenario.schema.json`；少任何一個、或版本不是 1，都是 exit 2。真的什麼都不要求的話，明寫
+`"requiredControls": []` —— 報告第一行會說出來：那表示沒有東西在擋短紀錄，這件事應該看得到，而不是靠你假設。
 
 掃描根目錄照樣必填：靜態引用就是把紀錄接回原始碼位置的那條線。`--fail-on` 在這個入口沒有作用
 （量到的查找失敗只有一級 —— 用了備援值不是減輕的理由）；報告旗標（`--json`、`--sarif`、`--html`、
 `--md`、`--msbuild` 與 baseline 那三個）配 `--screen` 是用法錯誤，不是悄悄忽略 ——
-因為一次查找不一定有唯一的原始碼位置可以填進去。指紋對不上、或一次都沒判定到，都是 exit 3，不是 exit 0。
+因為一次查找不一定有唯一的原始碼位置可以填進去。指紋對不上、或一次都沒判定到，都是 exit 3，不是 exit 0，理由印在 stderr。
 
 上面最值得看的數字是 `key-never-observed`：專案裡有九個鍵有人引用，但這次執行一次都沒走到，
 多數在沒人打開的視窗裡。**它們不是找不到的鍵。** 這支工具最嚴重的失敗，是叫你刪掉其實有用的東西。
@@ -216,23 +222,30 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 | `config` | `root` 裡的 `xamlkeys.config.json` | 設定檔 |
 | `baseline` | 無 | 棘輪檔：只報基準線外的 finding |
 | `fail-on` | 設定檔，否則 `fail` | `fail` 或 `warn` |
-| `min-coverage` | 設定檔，否則 80 | 合併字典要解析得到的比例下限，低於它 job exit 3 |
+| `min-coverage` | 設定檔，否則 80 | 合併字典要解析得到的比例下限（XAML 檔讀得進來的比例也是），低於它 job exit 3 |
 | `comment` | `true` | 把報告貼成（或更新）PR 留言（要 `pull-requests: write`；沒有的話那一步 403、略過，gate 照擋） |
 | `sarif` | `false` | 把 SARIF 上傳到 code scanning（要 `security-events: write`） |
 | `upload-report` | `true` | 把 JSON 與 Markdown 報告上傳成 artifact |
 | `artifact-name` | `xamlkeys-report` | artifact 名稱；同一個 run 跑兩次時也是 PR 留言的標記與 code scanning 的 category |
 
 路徑放在 `--` 後面傳，資料夾名字長得像旗標也照樣當資料夾掃。
+工具在 checkout 外面的一個空資料夾裡安裝，所以 repo 裡的 `nuget.config`（PR 改得到）不會被讀；
+私有來源要放在 runner 的使用者層級 NuGet 設定裡。
 
 ### 直接用 CLI
 
 ```yaml
 - run: dotnet tool install -g Cornhsu.XamlKeys
-- run: xamlkeys src --sarif xamlkeys.sarif
+- run: xamlkeys . --sarif xamlkeys.sarif
 - uses: github/codeql-action/upload-sarif@v4
+  if: ${{ !cancelled() && hashFiles('xamlkeys.sarif') != '' }}
   with:
     sarif_file: xamlkeys.sarif
 ```
+
+上傳那一步一定要有那個 `if:`：工具找到東西時是 exit 1，job 已經在失敗，沒有 `if:` 的步驟會被略過 ——
+少了它，finding 永遠到不了 code scanning。SARIF 裡的路徑相對於你掃的資料夾，而 code scanning 把它們當成相對於
+repo 根目錄，所以像這裡一樣從根目錄（`.`）掃；掃子資料夾的話，Action 會替你改寫路徑。
 
 ## 設定檔
 
@@ -258,6 +271,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 
 `externalDictionaries` 把組件名對到**掃描範圍內**的目錄（通常是 vendored 的函式庫主題副本）。範圍外的目錄一律忽略：
 這個工具只讀掃描根底下的 XAML；而且設定檔是從被掃的 repo 撿的，裡面的路徑不能讓它碰到 `\\主機\分享` 或機器上其他地方。
+網路或裝置路徑（`\\主機\分享`、`//主機/分享`、`\\?\UNC\…`、`\\.\…`、`\??\…`）直接拒收，exit 2。
 每一格的說明在 [docs/config-schema.md](docs/config-schema.md)。
 
 ## 選項
@@ -270,13 +284,15 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 --lang en|zh-Hant        主控台、Markdown 與 HTML 的語言（預設 en）。
                          JSON、SARIF 與 MSBuild 的輸出一律英文：那是給程式讀的
 --msbuild                另外印出 MSBuild 診斷，給 VS 的錯誤清單用
+                         （error = gate 擋的、warning = 不擋的、XK0100 = 結果不能信）
 --config <path>          設定檔（預設：<path> 裡的 xamlkeys.config.json）
 --baseline <path>        只回報不在這份 baseline 裡的 finding
 --write-baseline <path>  把目前的 finding 寫成 baseline
 --stale                  搭配 --baseline，列出已經不再出現的項目
 --fail-on warn|fail      守門等級（預設：fail）
 --dialect wpf|winui      合併順序的方言（預設：由專案檔判定）
---min-coverage <0-100>   合併字典至少要有多少比例解析得到（預設 80）
+--min-coverage <0-100>   合併字典至少要有多少比例解析得到、XAML 檔至少要有多少比例
+                         讀得進來（預設 80）
 --screen <path>          稽核這份畫面檔裡記錄的資源查找
                          （可重複：一個主題一份；要搭配 --expect-fingerprint
                          與 --expectations）
@@ -284,6 +300,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
                          另外提供的指紋，畫面檔必須跟它對得上
 --expectations <path>    進版控的情境清單：這是哪個情境、每份紀錄一定要有哪些控制項
 --rules                  印出每一種 finding 的代號、判定與後果
+                         （只收 --config 與 --lang；給別的選項是 exit 2）
 --exclude <fragment>     略過路徑中含有這段文字的檔案（可重複）
 --only <file|folder>     只報這些（可重複）；不能跟 --write-baseline 併用
 --include-tests          連測試專案與 fixture 資料夾一起掃
@@ -321,7 +338,7 @@ xamlkeys --rules --lang zh-Hant
 `(?)` 標的是**可能是這支工具自己看得不夠**的那幾種 —— `out-of-scope`（這裡的作用域是靜態近似）、
 `unused` 與 `external`。它的意思不是「可以忽略」，是「怪程式碼之前先確認這支工具的視野」。
 
-目錄接著印出**信任門檻**：合併字典的邊至少要有多少比例解析得到，否則這一跑 exit 3；以及摘要裡一律會計數的
+目錄接著印出**信任門檻**：合併字典的邊至少要有多少比例解析得到（XAML 檔也要有同樣比例讀得進來），否則這一跑 exit 3；以及摘要裡一律會計數的
 三條放寬的路 —— 每一條都是「這個鍵算有人用，而這支工具沒看到真的查找」。
 
 加 `--config <path>` 時印的是那個檔的值。被覆寫的分級**兩個都印**：
@@ -332,7 +349,8 @@ xamlkeys --rules --lang zh-Hant
 
 只印生效的那個，會讓人以為 `unused` 一向會擋；只印預設的，目錄就跟這一跑實際套用的門對不上。
 
-任何分析用的輸入都是拒收、不是忽略：`xamlkeys --rules --json r.json` 是 exit 2。
+任何分析用的輸入都是拒收、不是忽略：`xamlkeys --rules --json r.json` 是 exit 2，`--rules --min-coverage 50` 也是
+—— 想看別的門檻請用 `--config`。只收 `--config` 與 `--lang`。
 
 ### 縮小報告範圍
 
@@ -341,7 +359,7 @@ xamlkeys --rules --lang zh-Hant
 
 所以在 `--only` 的一跑裡，兩種數字的意思不一樣，工具會在 stderr 講出來：
 
-- **finding** 只來自你點名的那些；
+- **finding** 只來自你點名的那些（`unusedDefinitions`，也就是那些 unused finding 涵蓋幾個定義，也跟著縮）；
 - **計數與覆蓋率維持整個專案**，因為合併字典的覆蓋率是 exit 3 那道門。把分母縮到一個資料夾，那道門就什麼都沒守
   —— 而它守的是「工具其實沒看懂這個專案」。
 

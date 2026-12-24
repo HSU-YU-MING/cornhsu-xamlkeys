@@ -2,12 +2,14 @@
 
 ## What this tool does, and what that means
 
-XamlKeys **reads** `.xaml`, `.axaml`, `.cs` and `.csproj` files as text and writes a report. It does
+XamlKeys **reads** `.xaml`, `.axaml`, `.cs` and project files (`.csproj`, `.vbproj`, `.projitems`,
+`Directory.Build.props`) and writes a report. It does
 not load assemblies, instantiate XAML, execute anything from the project it scans, or read
 credentials. There is no server and no daemon.
 
 **It makes no network requests at all** — not for statistics, not for updates, not for anything. The
-only files it writes are the ones you name with `--json`, `--sarif`, `--html` and `--write-baseline`.
+only files it writes are the ones you name with `--json`, `--sarif`, `--html`, `--md` and `--write-baseline`,
+and it does not create folders for them (a folder that does not exist is exit 2).
 
 That narrows the realistic threat surface to one thing: **it parses input it does not trust.**
 People run it in CI, on pull requests, on branches pushed by strangers. A crafted `.xaml` file is
@@ -31,6 +33,16 @@ boundary does not depend on it.
 Because DTDs are refused, entity-expansion attacks ("billion laughs") cannot start.
 `CorpusLessonTests.A_DTD_is_refused_rather_than_expanded` covers this.
 
+**Project files get the same treatment** (`.csproj`, `.vbproj`, `.projitems`, read for `<Link>` items and shared
+projects): `DtdProcessing = Prohibit`, `XmlResolver = null`, and the same nesting limit as XAML. In 0.6.0 and earlier
+they were read with `XDocument.Load(path)` and its defaults, so an internal entity in a project file **was** expanded
+(a `Link="&lnk;"` resolved to the entity's text), and nesting depth was unlimited. External entities were not
+fetched (the 2026-12-24 audit tested against a local listener), so this was entity expansion, not XXE. A project file that is refused is skipped: its links are
+not used, so the dictionaries it would have linked show up as unresolved merges (the exit-3 coverage gate sees them).
+`ThemePackAndLinkTests.A_project_file_with_a_DTD_is_not_read_and_its_entities_are_not_expanded` covers this.
+Everywhere else (the dialect, `OutputType`, `Directory.Build.props`), project files are read as plain text and
+searched; no XML parser sees them.
+
 ### Symlinks and directory junctions
 
 **Skipped.** Recursive enumeration does not follow reparse points. A junction that points at one of
@@ -46,7 +58,10 @@ off from inside the change being reviewed.
 
 This is not forbidden, because it is also how people configure the tool locally. Instead:
 
-- the run **prints a note on stderr** whenever an auto-discovered config actually loosens the result;
+- the run **prints a note on stderr** whenever an auto-discovered config sets any field at all
+  (an empty `{}` is not announced, and your own command-line flags are not blamed on the file).
+  That includes `dialect`, which reverses merge priority and can turn a fail-level `dangling-static`
+  into a framework-provided key (in 0.6.0 and earlier, `dialect`, `failOn` and `themeFiles` were not announced);
 - `summary.configOverrides` is `true` in the JSON report whenever any non-default setting is in play.
 
 **In CI, pass `--config <path>` explicitly** — pointing at a file outside the pull request's reach —
@@ -74,6 +89,15 @@ the stack and took the whole run down with an exit code outside the documented 0
 `action.yml` passes every input to the shell through `env`, never as `${{ inputs.x }}` inside a
 script, so an input wired to something a pull request author controls stays a string.
 `HostileInputTests.The_action_never_interpolates_an_input_into_a_shell_script` keeps it that way.
+
+It installs the tool from an empty folder under `$RUNNER_TEMP`, not from the checkout. NuGet looks for
+`nuget.config` in the current folder and every folder above it, and the checkout is the pull request's content:
+in 0.6.0 and earlier a pull request could add a `nuget.config` that points at its own feed and replace
+`Cornhsu.XamlKeys` -- pinning `version` did not help -- with a tool that audits nothing and exits 0, running the
+pull request's code in your job. Your user-level NuGet config (`~/.nuget/NuGet/NuGet.Config`,
+`%APPDATA%\NuGet\NuGet.Config`) is still read, so a private feed set up there keeps working.
+`ActionPathTests.The_install_step_runs_dotnet_in_an_empty_folder_outside_the_workspace` keeps it that way, and CI runs
+the Action with a broken `nuget.config` in the workspace.
 
 ### Paths in the output
 

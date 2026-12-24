@@ -8,8 +8,9 @@
 
 [繁體中文](README.zh-Hant.md)
 
-A `{StaticResource}` whose key does not exist throws at runtime. The same `x:Key` twice in one
-dictionary throws at load time too — and **the XAML compiler checks neither**. A key that merge
+A `{StaticResource}` whose key does not exist throws at runtime, and **the XAML compiler does not check
+it**. The same `x:Key` twice in a dictionary that has its own file throws at load time too — the compiler
+only stops the duplicate when it is written inline in the same compiled file (`MC3020`). A key that merge
 order quietly shadows renders the wrong colour forever. A key nobody uses sits there until someone
 deletes the wrong one.
 
@@ -183,15 +184,18 @@ named in a version-controlled list, not by the data under audit; a recording tha
 exit 3. The fingerprint does not cover this: it records the commit, the exporter and the hashes of the
 input files, so a short recording can carry a perfectly matching fingerprint.
 
-If the list names no required controls at all, the first line of the report says so -- nothing is
-checking for a short recording, and you should be able to see that rather than assume otherwise.
+The list must carry `scenarioFormatVersion` (1), `scenario` and `requiredControls`, as the shared
+`schemas/scenario.schema.json` says; a list without one of them, or with another version, is exit 2.
+To require nothing on purpose, write `"requiredControls": []` -- the first line of the report then says
+so: nothing is checking for a short recording, and you should be able to see that rather than assume
+otherwise.
 
 The scan root is still required: the static references are what link a recorded lookup back to source.
 `--fail-on` has no effect here (a recorded failure has one level — using a fallback value is not a
 reason to downgrade it), and the report flags (`--json`, `--sarif`, `--html`, `--md`, `--msbuild` and
 the baseline flags) are a usage error rather than being silently ignored, because a lookup does not
 always have one source location to put in them. A fingerprint that does not match, or a run that
-decided nothing at all, is exit 3 — not exit 0.
+decided nothing at all, is exit 3 — not exit 0 — and the reason is printed on stderr.
 
 `key-never-observed` above is the number that matters most: nine keys are referenced in the project
 but this run never reached them, most of them in windows nobody opened. They are **not** missing keys.
@@ -234,23 +238,31 @@ come from the scanned repository).
 | `config` | `xamlkeys.config.json` in `root` | config file |
 | `baseline` | none | ratchet file: only findings outside it are reported |
 | `fail-on` | config, else `fail` | `fail` or `warn` |
-| `min-coverage` | config, else 80 | share of merged dictionaries that must resolve; below it the job exits 3 |
+| `min-coverage` | config, else 80 | share of merged dictionaries that must resolve (and of XAML files that must parse); below it the job exits 3 |
 | `comment` | `true` | post or update the report as a PR comment (needs `pull-requests: write`; without it that step gets a 403 and is skipped over, the gate still applies) |
 | `sarif` | `false` | upload SARIF to code scanning (needs `security-events: write`) |
 | `upload-report` | `true` | upload the JSON and Markdown reports as an artifact |
 | `artifact-name` | `xamlkeys-report` | artifact name, and the key of the PR comment and the code-scanning category when the action runs twice in one run |
 
 The path is passed after `--`, so a folder named like a flag is still scanned as a folder.
+The tool is installed from an empty folder outside the checkout, so a `nuget.config` in the repository (which a pull
+request can change) is not used; a private feed goes in the runner's user-level NuGet config instead.
 
 ### Plain CLI
 
 ```yaml
 - run: dotnet tool install -g Cornhsu.XamlKeys
-- run: xamlkeys src --sarif xamlkeys.sarif
+- run: xamlkeys . --sarif xamlkeys.sarif
 - uses: github/codeql-action/upload-sarif@v4
+  if: ${{ !cancelled() && hashFiles('xamlkeys.sarif') != '' }}
   with:
     sarif_file: xamlkeys.sarif
 ```
+
+The upload step needs that `if:`: when the tool finds something it exits 1, the job is failing, and a step without
+`if:` is skipped -- so without it the findings never reach code scanning. The paths in the SARIF are relative to the
+folder you scan, and code scanning reads them as relative to the repository root, so scan from the root (`.`), as
+here; the Action does that rewriting for you when you scan a subfolder.
 
 Exit codes:
 
@@ -259,7 +271,7 @@ Exit codes:
 | 0 | clean |
 | 1 | findings at or above the gate |
 | 2 | usage, config or input error |
-| 3 | result is not trustworthy (nothing found, too many dictionaries unreadable, or too many XAML files that fail to parse) |
+| 3 | result is not trustworthy (nothing found, too many dictionaries unreadable, or too many XAML files that fail to parse). With `--msbuild` it adds `error XK0100` |
 
 ## Adopting it on an existing project
 
@@ -280,6 +292,12 @@ xamlkeys src --baseline xamlkeys-baseline.json --write-baseline xamlkeys-baselin
 
 Baseline entries deliberately **do not contain line numbers** — one reformat would otherwise
 invalidate the whole file.
+
+A run whose result is not trustworthy (exit 3) **does not write the baseline**: it says
+`baseline not written` and leaves the file as it was. Freezing "the tool could not see" as "there is no debt"
+would make every finding look new the next time. The report files (`--json`, `--sarif`, `--html`, `--md`,
+`--write-baseline`) are written all together or not at all, and a folder that does not exist is exit 2 —
+it is not created for you.
 
 To exempt a single key, with a reason (the reason is required, and suppressed items are counted). Other comments
 may sit between the marker and its element; another element or text may not. A marker without a reason, or in front of
@@ -316,7 +334,8 @@ is worse than no setting at all.
 `externalDictionaries` maps an assembly name to a directory **inside the scanned tree** — typically a
 vendored copy of a library's themes. Directories outside it are ignored: the tool only reads XAML under the
 root it scans, and the config file is picked up from the repository being scanned, so a path there must not
-be able to reach `\\host\share` or the rest of the machine.
+be able to reach `\\host\share` or the rest of the machine. A network or device path (`\\host\share`, `//host/share`,
+`\\?\UNC\…`, `\\.\…`, `\??\…`) is refused outright with exit 2.
 Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Traditional Chinese).
 
 ## Options
@@ -329,13 +348,15 @@ Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Tr
 --lang en|zh-Hant        language of the console, Markdown and HTML (default: en).
                          JSON, SARIF and MSBuild output stay English: they are read by programs
 --msbuild                also print MSBuild diagnostics for the VS error list
+                         (error = gated, warning = not gated, XK0100 = not trustworthy)
 --config <path>          config file (default: xamlkeys.config.json in <path>)
 --baseline <path>        only report findings that are not in this baseline
 --write-baseline <path>  write the current findings as a baseline
 --stale                  with --baseline, list entries that no longer occur
 --fail-on warn|fail      gate level (default: fail)
 --dialect wpf|winui      merge-order dialect (default: detected from the project files)
---min-coverage <0-100>   minimum share of merged dictionaries that must resolve (default 80)
+--min-coverage <0-100>   minimum share of merged dictionaries that must resolve, and of
+                         XAML files that must parse (default 80)
 --screen <path>          audit the resource lookups recorded in this screen file
                          (repeatable: one file per theme; needs --expect-fingerprint
                          and --expectations)
@@ -344,6 +365,7 @@ Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Tr
 --expectations <path>    the version-controlled scenario list: which scenario this is and
                          which controls every recording must contain
 --rules                  print every finding kind with its id, severity and consequence
+                         (takes only --config and --lang; any other option is exit 2)
 --exclude <fragment>     skip paths containing this fragment (repeatable)
 --only <file|folder>     report only these (repeatable); cannot be combined with --write-baseline
 --include-tests          also scan test projects and fixture folders
@@ -383,7 +405,7 @@ and that depends on the consequence, not on the definition.
 it means check this tool's field of view before blaming the code.
 
 The catalogue then prints the **trust gate**: the share of merged dictionary edges that must resolve
-or the run exits 3, and the three loosening paths that are always counted in the summary — each one
+(and of XAML files that must parse) or the run exits 3, and the three loosening paths that are always counted in the summary — each one
 a reason a key counts as used without this tool having seen a real lookup.
 
 With `--config <path>` it prints that file's values. An overridden severity shows **both**:
@@ -395,7 +417,8 @@ With `--config <path>` it prints that file's values. An overridden severity show
 Printing only the effective one would suggest `unused` always gates; printing only the default would
 make the catalogue disagree with the gate this run actually applies.
 
-Every analysis input is rejected rather than ignored: `xamlkeys --rules --json r.json` is exit 2.
+Every analysis input is rejected rather than ignored: `xamlkeys --rules --json r.json` is exit 2, and so is
+`--rules --min-coverage 50` — use `--config` to see another floor. Only `--config` and `--lang` are accepted.
 `--rules --lang zh-Hant` prints the catalogue in Traditional Chinese. The ids, slugs, severities and
 framework names stay English: they are identifiers, and the columns are aligned around them.
 
@@ -408,7 +431,8 @@ would report every key in it as dangling.
 
 So the two kinds of number mean different things in an `--only` run, and the tool says so on stderr:
 
-- **findings** come only from what you named;
+- **findings** come only from what you named (and so does `unusedDefinitions`, the number of definitions those
+  unused findings cover);
 - **the counts and the coverage stay project-wide**, because the merged-dictionary coverage is the
   exit-3 gate. Narrowing its denominator to one folder would leave that gate guarding nothing — and
   what it guards is "the tool did not actually understand this project".

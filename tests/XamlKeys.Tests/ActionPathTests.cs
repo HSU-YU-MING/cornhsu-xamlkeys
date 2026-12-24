@@ -123,6 +123,67 @@ public class ActionPathTests
         }
     }
 
+    // ⚠ 2026-12-24 稽核（安全）：安裝那一步以前在 workspace 裡跑 `dotnet tool install`，而 NuGet 從目前的資料夾
+    //   往上找 nuget.config —— workspace 是 PR 的內容，PR 放一份 nuget.config 就能換掉 Cornhsu.XamlKeys
+    //   （釘了版本也一樣），一支 exit 0 的假工具。這裡真的跑那一步的腳本，把 dotnet 換成記下「在哪裡被呼叫」的 stub。
+    [Fact]
+    public void The_install_step_runs_dotnet_in_an_empty_folder_outside_the_workspace()
+    {
+        var temp = Directory.CreateTempSubdirectory("xk-install").FullName;
+        try
+        {
+            string Unix(string p) => p.Replace('\\', '/');
+            var runnerTemp = Directory.CreateDirectory(Path.Combine(temp, "runner-temp")).FullName;
+            var workspace = Directory.CreateDirectory(Path.Combine(temp, "workspace")).FullName;
+            File.WriteAllText(Path.Combine(workspace, "nuget.config"), "<configuration />");
+            var script = Path.Combine(temp, "step.sh");
+            File.WriteAllText(script, """
+                dotnet() {
+                  pwd > "$RUNNER_TEMP/dotnet-cwd"
+                  ls -A > "$RUNNER_TEMP/dotnet-cwd-listing"
+                }
+
+                """.Replace("\r\n", "\n") + Script("Install XamlKeys"));
+
+            var (exit, output) = RunInstallStep(Unix(script), workspace, new()
+            {
+                ["RUNNER_TEMP"] = Unix(runnerTemp),
+                ["GITHUB_PATH"] = Unix(Path.Combine(temp, "github-path")),
+                ["XK_VERSION"] = "1.2.3",
+            });
+            Assert.True(exit == 0, output);
+
+            var cwd = File.ReadAllText(Path.Combine(runnerTemp, "dotnet-cwd")).Trim();
+            var listing = File.ReadAllText(Path.Combine(runnerTemp, "dotnet-cwd-listing")).Trim();
+            Assert.DoesNotContain("/workspace", cwd, StringComparison.Ordinal);
+            Assert.Contains("/runner-temp/", cwd, StringComparison.Ordinal);
+            Assert.Equal("", listing);   // 空的：裡面沒有任何 nuget.config
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>用 bash 跑一份腳本（工作目錄 = <paramref name="workingDirectory"/>，即 composite step 的預設 workspace）。</summary>
+    private static (int Exit, string Output) RunInstallStep(string script, string workingDirectory, Dictionary<string, string> env)
+    {
+        var psi = new ProcessStartInfo(BashPath())
+        {
+            WorkingDirectory = workingDirectory,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var a in new[] { "--noprofile", "--norc", "-eo", "pipefail", script }) psi.ArgumentList.Add(a);
+        foreach (var (k, v) in env) psi.Environment[k] = v;
+        using var p = Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEndAsync();
+        Assert.True(p.WaitForExit(30_000), "bash did not finish within 30 seconds");
+        return (p.ExitCode, output.Result + error.Result);
+    }
+
     /// <summary>step 的 `run: |` 內容（去掉 8 格縮排）。</summary>
     private static string Script(string step)
     {

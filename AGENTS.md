@@ -216,14 +216,16 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
   - **情境對不上 = exit 2**（檔案都讀得起來，只是配錯對）；**清單點名這個版本沒有的規則 = exit 2**。
     別支工具那幾欄刻意不碰 —— 讀不懂就拒收的話，一張表四支共用就不可能（加一條別支的規則，
     這支就整個不跑了）。
-  - ⚠ **清單裡沒有 `requiredControls` 不能做成 exit 3。** 上游這份檔沒有綱要、也沒宣告那一段必填，
-    拒收等於拒收合法的清單；而每天紅的閘門會被關掉（憲法第 4 條）。做法是**報告第一行直接說出來**：
-    沒有東西在擋短紀錄。不說的話使用者會以為上面那道門有在守。
+  - **清單缺 `requiredControls`、缺 `scenarioFormatVersion`、或版本不是 1 = exit 2**（2026-12-24 起，四件套一致；
+    上游綱要的 required 就是這三欄加 `scenario`）。0.6.0 以前缺 `requiredControls` 是 exit 0 加一句說明，
+    理由是「上游沒宣告它必填」—— 上游 2026-12-15 的綱要宣告了。
+  - ⚠ **明寫 `"requiredControls": []` 不能做成 exit 2 或 3。** 綱要的 minItems 是 0，那是一個寫出來的決定；
+    每天紅的閘門會被關掉（憲法第 4 條）。做法是**報告第一行直接說出來**：沒有東西在擋短紀錄。
   - ⚠ 用法檢查的順序是「連 `--screen` 都沒給」→ 缺指紋 → 缺清單。把缺清單排前面的話，
     只給 `--expect-fingerprint` 會被回「你忘了清單」，而該講的是「這旗標配不上這個入口」。
 - **指紋必填，對不上是 exit 3 不是 exit 2。** 檔案讀得起來、格式也對，但說不出「數字變了是因為
   工具改了還是 App 改了」。一次都沒判定到（`Decided == 0`）也是 exit 3 —— 那時候 violations 必然
-  是空的，綠燈放行就是謊報健康。
+  是空的，綠燈放行就是謊報健康。⚠ 每一條 exit 3 都要在 stderr 印理由（`Decided == 0` 那條以前沒印）。
 - **報告旗標（`--json`／`--sarif`／`--html`／`--md`／`--msbuild`／baseline 那三個）配 `--screen`
   一律 exit 2，不是悄悄忽略。** 那些是凍結面，每一筆都要一個原始碼位置，而這裡有兩種情況沒有唯一位置
   （同名鍵多個位置、鍵名執行期組出來）。附帶的好處是惡意鍵名連產生 Markdown 或 MSBuild 診斷的機會都沒有。
@@ -421,13 +423,15 @@ ignore 註解語法、稽核範圍的硬規則。
 ## 驗證
 
 ```bash
+dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接紅
 dotnet test XamlKeys.slnx                    # 單元 + CLI 契約 + 語料教訓
 ./scripts/verify-readme-sample.ps1           # README 的示範輸出沒走鐘
-./scripts/verify-baselines.ps1               # 自家三個專案的結果沒有無聲變動
+./scripts/verify-screen-sample.ps1           # 兩份 README 的畫面查找示範輸出沒走鐘
 bash scripts/verify-readme-facts.sh          # README 的 Action 範例釘的版本 = CHANGELOG 最新版（--update 重貼）
 bash scripts/verify-shared-format.sh         # 共用格式的綱要與樣本跟上游逐位元組相同
-dotnet format XamlKeys.slnx --verify-no-changes   # CI 的一關，不過直接紅
+./scripts/verify-baselines.ps1               # CI 不跑：自家三個專案的結果沒有無聲變動
 ```
+⚠ 這份清單跟 CONTRIBUTING、RELEASING 與 `ci.yml` 對齊（`VerifyScriptTests` 檢查 ci.yml 跑的每一支都列在三份文件裡）。
 
 ## `dotnet format` 是 CI 的一關（2026-12-10 起）
 

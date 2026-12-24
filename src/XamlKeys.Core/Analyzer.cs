@@ -41,6 +41,10 @@ public sealed class AnalysisResult
         UnresolvedSites.RemoveAll(l => !Here(l.File));
         InvalidIgnores.RemoveAll(l => !Here(l.File));
         DynamicKeySites.RemoveAll(d => !Here(d.Location.File));
+        // ⚠ UnusedDefinitions 不是全專案的計數器，是「這些 unused finding 涵蓋幾個定義」——
+        //   不跟著縮的話，--only 一個沒有 unused 的資料夾也會印「the 0 unused finding(s) cover 22 definition(s)」
+        //   （2026-12-24 稽核；Baseline.Apply 早就這樣扣）
+        UnusedDefinitions = Findings.Where(f => f.Kind == FindingKind.Unused).Sum(f => f.Definitions);
 
         unmatched = [.. wanted.Where((_, k) => !hit[k]).Select(w => w.Given)];
 
@@ -255,7 +259,7 @@ public sealed class AnalysisResult
         if (Coverage < Config.MinCoverage)
         {
             reason = $"only {Coverage:F1}% of merged dictionaries could be resolved " +
-                     $"(minimum {Config.MinCoverage:F0}%) -- 'unused' cannot be trusted";
+                     $"(minimum {Config.MinCoverage:0.#}%) -- 'unused' cannot be trusted";
             return true;
         }
 
@@ -273,7 +277,7 @@ public sealed class AnalysisResult
         if (XamlFiles > 0 && 100.0 * parsed / XamlFiles < Config.MinCoverage)
         {
             reason = $"{ParseErrors.Count} of {XamlFiles} XAML file(s) could not be parsed " +
-                     $"(minimum {Config.MinCoverage:F0}% must parse) -- references inside them were not seen";
+                     $"(minimum {Config.MinCoverage:0.#}% must parse) -- references inside them were not seen";
             return true;
         }
 

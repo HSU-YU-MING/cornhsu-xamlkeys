@@ -37,6 +37,11 @@ public sealed class Config
     /// <summary>外部字典的補路徑：組件名 → 目錄。指得到就解析進來，精度升級。</summary>
     public Dictionary<string, string> ExternalDictionaries { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>開頭是分隔符、第二個字是分隔符或 <c>?</c>：UNC（<c>\\host</c>、<c>//host</c>）與裝置路徑
+    /// （<c>\\?\</c>、<c>\\.\</c>、<c>\??\</c>）。兩種分隔符在每個平台都算 —— 寧可在 Linux 上多擋一個沒人會寫的值。</summary>
+    internal static bool LooksLikeNetworkOrDevicePath(string path) =>
+        path.Length >= 2 && (path[0] is '\\' or '/') && (path[1] is '\\' or '/' or '?');
+
     /// <summary>主題檔對應：把特定檔案標成深／淺側。</summary>
     public List<string> DarkFiles { get; } = [];
     public List<string> LightFiles { get; } = [];
@@ -68,16 +73,28 @@ public sealed class Config
         SeverityOverrides.TryGetValue(kind, out var s) ? s : DefaultSeverity(kind);
 
     /// <summary>有任何非預設的設定嗎？summary 要據此標記。</summary>
+    /// <remarks>
+    /// ⚠ <b>每一個欄位都要在這裡</b>（docs/config-schema.md 寫的是「任何非預設值」）。2026-12-24 稽核前
+    ///   漏了 <c>dialect</c>、<c>failOn</c>、<c>themeFiles</c>：被掃的樹裡的設定檔寫 <c>dialect: winui</c>
+    ///   就能讓一個 WPF 專案的 fail 級 dangling-static 變成「框架提供」，而 stderr 一句都沒講、
+    ///   <c>configOverrides</c> 還是 false。<c>dialect</c> 寫得跟偵測結果一樣也算：它把偵測關掉了。
+    ///   新增設定欄位時，<c>CliExitPathTests.Every_non_default_config_value_shows_in_config_overrides</c> 要多一列。
+    /// </remarks>
     public bool HasOverrides =>
         SeverityOverrides.Count > 0 || UsedAtRuntime.Count > 0 ||
         ExternalDictionaries.Count > 0 || Exclude.Count > 0 || IncludeTests ||
-        Math.Abs(MinCoverage - 80.0) > double.Epsilon;
+        Math.Abs(MinCoverage - 80.0) > double.Epsilon ||
+        !DialectAutoDetected || FailOn != Severity.Fail ||
+        DarkFiles.Count > 0 || LightFiles.Count > 0;
 
     public static Config Load(string path)
     {
         string text;
+        // ⚠ 指到資料夾時丟的是 UnauthorizedAccessException，不是 IOException —— 以前沒人接，崩潰、
+        //   退出碼不在 0–3 之內（2026-12-24 稽核）。
         try { text = File.ReadAllText(path); }
-        catch (IOException ex) { throw new ConfigException($"cannot read config '{path}': {ex.Message}"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new ConfigException($"cannot read config '{path}': {ex.Message}"); }
 
         JsonDocument doc;
         try { doc = JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }); }
@@ -118,10 +135,23 @@ public sealed class Config
                             throw new ConfigException("externalDictionaries must be an array");
                         foreach (var e in prop.Value.EnumerateArray())
                         {
-                            var asm = e.TryGetProperty("assembly", out var a) ? a.GetString() : null;
-                            var p = e.TryGetProperty("path", out var pp) ? pp.GetString() : null;
+                            // ⚠ 每一個值都先看型別再讀：JsonElement 對型別不對的值呼叫 TryGetProperty／GetString
+                            //   丟的是 InvalidOperationException，不是 ConfigException —— 以前就這樣崩潰
+                            if (e.ValueKind != JsonValueKind.Object ||
+                                !e.TryGetProperty("assembly", out var a) || a.ValueKind != JsonValueKind.String ||
+                                !e.TryGetProperty("path", out var pp) || pp.ValueKind != JsonValueKind.String)
+                                throw new ConfigException("each externalDictionaries entry needs string 'assembly' and 'path'");
+                            var asm = a.GetString();
+                            var p = pp.GetString();
                             if (string.IsNullOrWhiteSpace(asm) || string.IsNullOrWhiteSpace(p))
                                 throw new ConfigException("each externalDictionaries entry needs 'assembly' and 'path'");
+                            // ⚠ 網路或裝置路徑直接拒收（exit 2；2026-12-24，四件套同一條規則）：設定檔可以是被掃的 PR 帶來的。
+                            //   開頭是分隔符、第二個字是分隔符或 ? —— \\host\share、//host/share、\\?\UNC\…、\\.\…、\??\UNC\…
+                            //   只看「開頭兩個分隔符」的話後兩種會漏掉。組合後的完整路徑另外由 SourceResolver 的
+                            //   「只收掃描根底下」那道白名單再擋一次（它在任何檔案系統呼叫之前）。
+                            if (LooksLikeNetworkOrDevicePath(p))
+                                throw new ConfigException(
+                                    $"externalDictionaries path for '{asm}' is a network or device path; only folders under the scanned root are used");
                             cfg.ExternalDictionaries[asm] = p;
                         }
                         break;
@@ -129,8 +159,13 @@ public sealed class Config
                     case "themeFiles":
                         if (prop.Value.ValueKind != JsonValueKind.Object)
                             throw new ConfigException("themeFiles must be an object with 'dark' and 'light'");
-                        if (prop.Value.TryGetProperty("dark", out var dk)) ReadStringsInto(dk, cfg.DarkFiles, "themeFiles.dark");
-                        if (prop.Value.TryGetProperty("light", out var lt)) ReadStringsInto(lt, cfg.LightFiles, "themeFiles.light");
+                        foreach (var side in prop.Value.EnumerateObject())
+                        {
+                            // 不認得的鍵是錯，理由同頂層（打錯字的 "drak" 會讓那一側靜靜不生效）
+                            if (side.Name == "dark") ReadStringsInto(side.Value, cfg.DarkFiles, "themeFiles.dark");
+                            else if (side.Name == "light") ReadStringsInto(side.Value, cfg.LightFiles, "themeFiles.light");
+                            else throw new ConfigException($"themeFiles: unknown property '{side.Name}' (expected 'dark' or 'light')");
+                        }
                         break;
 
                     case "failOn":
@@ -156,6 +191,8 @@ public sealed class Config
                         {
                             var kind = ParseKind(s.Name)
                                 ?? throw new ConfigException($"severities: unknown finding kind '{s.Name}'");
+                            if (s.Value.ValueKind != JsonValueKind.String)
+                                throw new ConfigException($"severities.{s.Name} must be fail/warn/info");
                             var sev = s.Value.GetString() switch
                             {
                                 "fail" => Severity.Fail,

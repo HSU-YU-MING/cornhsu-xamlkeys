@@ -168,6 +168,106 @@ public class RulesTests : IDisposable
         Assert.Contains(flag, err, StringComparison.Ordinal);
     }
 
+    // 2026-12-24 稽核：這幾個以前被靜靜忽略（exit 0）。`--rules --min-coverage 50` 照印「At least 80%」，
+    // 目錄就跟同一組旗標實際跑出來的 gate 不一樣。四件套定的是「--rules 只收 --config 與 --lang，
+    // 其餘稽核輸入一律 exit 2」（README 寫的就是「拒收，不是忽略」）。
+    [Theory]
+    [InlineData("--min-coverage", "50")]
+    [InlineData("--fail-on", "warn")]
+    [InlineData("--dialect", "winui")]
+    [InlineData("--include-tests", null)]
+    [InlineData("--show-info", null)]
+    [InlineData("--expect-fingerprint", "fp.json")]
+    [InlineData("--expectations", "exp.json")]
+    [InlineData("--msbuild", null)]
+    [InlineData("--stale", null)]
+    [InlineData("--sarif", "r.sarif")]
+    [InlineData("--html", "r.html")]
+    [InlineData("--md", "r.md")]
+    [InlineData("--write-baseline", "b.json")]
+    [InlineData("--exclude", "x")]
+    [InlineData("--screen", "s.json")]
+    public void It_rejects_every_analysis_flag_rather_than_ignoring_it(string flag, string? value)
+    {
+        string[] args = value is null ? ["--rules", flag] : ["--rules", flag, value];
+        var (exit, stdout, err) = Run(args);
+        Assert.Equal(2, exit);
+        Assert.Contains("analyses nothing", err, StringComparison.Ordinal);
+        Assert.Contains(flag, err, StringComparison.Ordinal);
+        Assert.Equal("", stdout);   // 半份目錄也不印
+    }
+
+    [Theory] // 反方向：只收這兩個（加上說明類旗標）。這兩條變紅代表上面那張拒收表收太寬了
+    [InlineData("--lang", "zh-Hant")]
+    [InlineData("--lang", "en")]
+    public void It_accepts_the_language(string flag, string value)
+    {
+        Assert.Equal(0, Run("--rules", flag, value).Exit);
+    }
+
+    [Fact] // 不可信的理由與目錄要印同一個門檻。以前理由寫 {:F0}（85.5 印成 86%）、目錄寫 {:0.#}（85.5%）
+    public void The_untrustworthy_reason_prints_the_same_floor_as_the_catalogue()
+    {
+        var dir = Temp();
+        var cfg = Path.Combine(dir.FullName, "c.json");
+        File.WriteAllText(cfg, """{ "minCoverage": 85.5 }""");
+        Assert.Contains("At least 85.5%", Run("--rules", "--config", cfg).Out, StringComparison.Ordinal);
+
+        // 示範專案的合併字典解析率是 66.7%：低於 85.5 → exit 3，理由要寫 85.5%
+        var (exit, _, err) = Run("--min-coverage", "85.5", TestPaths.Demo);
+        Assert.Equal(3, exit);
+        Assert.Contains("(minimum 85.5%)", err, StringComparison.Ordinal);
+        Assert.DoesNotContain("86%", err, StringComparison.Ordinal);
+
+        // 剖析成功率那一條（另一個理由、同一個門檻）
+        var broken = Temp().FullName;
+        File.WriteAllText(Path.Combine(broken, "App.csproj"),
+            "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType><UseWPF>true</UseWPF></PropertyGroup></Project>");
+        File.WriteAllText(Path.Combine(broken, "App.xaml"),
+            "<Application xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
+            "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"><Application.Resources>" +
+            "<SolidColorBrush x:Key=\"A\" Color=\"#000\" /></Application.Resources></Application>");
+        File.WriteAllText(Path.Combine(broken, "Broken.xaml"), "<Window");
+        var (exitParse, _, errParse) = Run("--min-coverage", "50.5", broken);
+        Assert.Equal(3, exitParse);
+        Assert.Contains("(minimum 50.5% must parse)", errParse, StringComparison.Ordinal);
+
+        // 中文的理由也要帶著同一個數字
+        var (_, _, errZh) = Run("--lang", "zh-Hant", "--min-coverage", "85.5", TestPaths.Demo);
+        Assert.Contains("85.5%", errZh, StringComparison.Ordinal);
+    }
+
+    [Theory] // 目錄是印到主控台的，不是 Markdown。英文用大寫強調，中文以前印出字面的 **
+    [InlineData("en")]
+    [InlineData("zh-Hant")]
+    public void The_catalogue_prints_no_markdown(string lang)
+    {
+        var text = Run("--rules", "--lang", lang).Out;
+        Assert.DoesNotContain("**", text, StringComparison.Ordinal);
+    }
+
+    [Fact] // #41 已經把兩份 README 的這句改掉：另外三支現在也讀 WinUI／Avalonia／MAUI。目錄沒跟著改
+    public void The_catalogue_does_not_claim_to_be_the_only_tool_that_reads_more_than_wpf()
+    {
+        var en = Run("--rules").Out;
+        Assert.DoesNotContain("one tool in the set that reads more than WPF", en, StringComparison.Ordinal);
+        Assert.Contains("Xamarin.Forms", en, StringComparison.Ordinal);
+
+        var zh = Run("--rules", "--lang", "zh-Hant").Out;
+        Assert.DoesNotContain("只有這一支讀得比 WPF 多", zh, StringComparison.Ordinal);
+    }
+
+    [Fact] // exit 3 不只「解析率低於下限」：還有「什麼都沒找到」與「XAML 讀不進來的太多」（同一個 --min-coverage）
+    public void The_catalogue_describes_every_way_to_exit_three()
+    {
+        var lines = Run("--rules").Out.Replace("\r\n", "\n").Split('\n');
+        var line = string.Join(" ", lines.SkipWhile(l => !l.TrimStart().StartsWith("3 ", StringComparison.Ordinal))
+                                         .Take(2).Select(l => l.Trim()));
+        Assert.Contains("nothing found", line, StringComparison.Ordinal);
+        Assert.Contains("dictionaries", line, StringComparison.Ordinal);
+        Assert.Contains("parse", line, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_path_to_scan_with_rules_is_an_error_too()
     {

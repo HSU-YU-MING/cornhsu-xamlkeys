@@ -42,6 +42,7 @@ $baselineDir = Join-Path $repo 'baselines'
 New-Item -ItemType Directory -Force -Path $baselineDir | Out-Null
 
 $failed = @()
+$checked = 0
 
 foreach ($p in $projects) {
     if (-not (Test-Path $p.Path)) {
@@ -49,8 +50,18 @@ foreach ($p in $projects) {
         continue
     }
 
+    # Delete last run's report first, and check the exit code: a run that dies (exit 2) writes no JSON,
+    # and comparing the stale file left in %TEMP% would print "ok" for a tool that never ran (2026-12-24 audit).
     $out = Join-Path ([System.IO.Path]::GetTempPath()) ("xamlkeys-{0}.json" -f $p.Name)
+    Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
     & dotnet $dll.FullName $p.Path --min-coverage 0 --json $out | Out-Null
+    $code = $LASTEXITCODE
+    if (($code -ne 0 -and $code -ne 1) -or -not (Test-Path -LiteralPath $out)) {
+        Write-Host ("FAIL {0}: the tool exited {1} (expected 0 or 1 with --min-coverage 0) or wrote no report" -f $p.Name, $code) -ForegroundColor Red
+        $failed += $p.Name
+        continue
+    }
+    $checked++
 
     # toolVersion 每次建置都可能不同，比對前拿掉
     $actual = (Get-Content $out -Raw -Encoding UTF8) -replace '"toolVersion": "[^"]*"', '"toolVersion": "<redacted>"'
@@ -63,7 +74,8 @@ foreach ($p in $projects) {
     }
 
     $expected = Get-Content $file -Raw -Encoding UTF8
-    if ($expected.Replace("`r`n", "`n").TrimEnd() -eq $actual.Replace("`r`n", "`n").TrimEnd()) {
+    # -ceq: -eq ignores case, so a key or message whose case changed would still pass
+    if ($expected.Replace("`r`n", "`n").TrimEnd() -ceq $actual.Replace("`r`n", "`n").TrimEnd()) {
         Write-Host ("ok   {0}" -f $p.Name) -ForegroundColor Green
     } else {
         Write-Host ("DIFF {0}" -f $p.Name) -ForegroundColor Red
@@ -75,6 +87,12 @@ if ($failed.Count -gt 0) {
     Write-Host ''
     Write-Host ("{0} baseline(s) differ: {1}" -f $failed.Count, ($failed -join ', ')) -ForegroundColor Red
     Write-Host 'If the new results are correct, run: scripts/verify-baselines.ps1 -Update'
+    exit 1
+}
+
+# None of the projects was found: nothing was compared, so this is not a pass.
+if ($checked -eq 0) {
+    Write-Host ("nothing checked: none of the projects was found under {0} (pass -Root)" -f $Root) -ForegroundColor Red
     exit 1
 }
 

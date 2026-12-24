@@ -63,8 +63,13 @@ jobs:
           printf '%s\n' "$notes" > "$RUNNER_TEMP/release-notes.md"
           echo "✓ CHANGELOG 頂端 $top 與 tag 一致，Release 內容已備妥（$(printf '%s\n' "$notes" | wc -l) 行）"
 
+      # ⚠ step output 與 github.ref_name 一律經由 env 進 shell，不寫成 run: 裡的 ${{ }}（2026-12-24 稽核）：
+      #   ${{ }} 是在 shell 看到腳本之前做的文字代換。版本字串今天被上面那步的 CHANGELOG 比對擋成 X.Y.Z，
+      #   但那是別的步驟的副作用，不是這裡的保護。HostileInputTests 掃這份檔。
       - run: dotnet restore XamlKeys.slnx
-      - run: dotnet build XamlKeys.slnx -c Release --no-restore -p:Version=${{ steps.ver.outputs.version }}
+      - env:
+          XK_VERSION: ${{ steps.ver.outputs.version }}
+        run: dotnet build XamlKeys.slnx -c Release --no-restore -p:Version="$XK_VERSION"
       - run: dotnet test XamlKeys.slnx -c Release --no-build
 
       # 發佈前的最後一道守門：示範專案是刻意做壞的，必須如預期 exit 3
@@ -86,7 +91,9 @@ jobs:
           set -e
           [ "$code" -eq 1 ] || { echo "✗ demo 未如預期 exit 1（實際 $code），中止發佈"; exit 1; }
 
-      - run: dotnet pack src/XamlKeys.Cli/XamlKeys.Cli.csproj -c Release --no-build -p:Version=${{ steps.ver.outputs.version }} -o ./artifacts
+      - env:
+          XK_VERSION: ${{ steps.ver.outputs.version }}
+        run: dotnet pack src/XamlKeys.Cli/XamlKeys.Cli.csproj -c Release --no-build -p:Version="$XK_VERSION" -o ./artifacts
 
       # Trusted Publishing：用 GitHub OIDC 向 nuget.org 換一把只活 1 小時的臨時金鑰，
       # 不需保管長效 API key、也不需 repo secret（需先在 nuget.org 設好 trusted publisher 政策）
@@ -97,9 +104,11 @@ jobs:
           user: Cornhsu   # nuget.org 使用者名稱（不是 email）
 
       - name: Push to NuGet
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: >
           dotnet nuget push "./artifacts/*.nupkg"
-          -k ${{ steps.login.outputs.NUGET_API_KEY }}
+          -k "$NUGET_API_KEY"
           -s https://api.nuget.org/v3/index.json
           --skip-duplicate
 
@@ -108,9 +117,10 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          XK_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          v="${{ steps.ver.outputs.version }}"
+          v="$XK_VERSION"
           # 內容在前面那一步就抽好了。抽取刻意不放在這裡：這一步跑到的時候套件已經推上
           # nuget.org、不可逆了 —— 那時才發現 CHANGELOG 是空的，失敗也救不回任何東西。
           notes_file="$RUNNER_TEMP/release-notes.md"
