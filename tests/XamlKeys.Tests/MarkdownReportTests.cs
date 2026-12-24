@@ -50,6 +50,31 @@ public class MarkdownReportTests : IDisposable
         Assert.DoesNotContain(":x:", ReportMarkdown.ToMarkdown(r, "t", 0));
     }
 
+    // 第 3 行是 XamlAudit 合併留言那張表的一格（report.sh 拿第 3 行），四支要同一個形狀
+    // （2026-12-24 稽核）：判定 · **N fail**, … · …；exit 3 寫明 (exit 3)；其他碼照實寫 exit N，不冒充 FAIL。
+    // 另外三支用 ✅❌⚠️ 與 ·，這支輸出一律 ASCII，所以用 GitHub 短碼與 &middot;（算繪出來一樣）
+    [Theory]
+    [InlineData(0, ":white_check_mark: **PASS** &middot; **")]
+    [InlineData(1, ":x: **FAIL** &middot; **")]
+    [InlineData(3, ":warning: **NOT TRUSTWORTHY** (exit 3) &middot; **")]
+    [InlineData(2, "exit 2 &middot; **")]
+    public void The_status_line_has_the_same_shape_as_the_other_three_tools(int exit, string starts)
+    {
+        var line3 = ReportMarkdown.ToMarkdown(Demo(), "t", exit).Split('\n')[2];
+        Assert.StartsWith(starts, line3);
+        Assert.Matches(@"\*\*\d+ fail\*\*, \d+ warn, \d+ info &middot; \d+ XAML file\(s\)", line3);
+    }
+
+    [Theory] // 中文跟 XamlFit 同一套字：「沒通過」「結果不能信（exit 3）」
+    [InlineData(1, ":x: **沒通過** &middot; **")]
+    [InlineData(3, ":warning: **結果不能信**（exit 3） &middot; **")]
+    [InlineData(0, ":white_check_mark: **通過** &middot; **")]
+    public void The_chinese_status_line_uses_the_same_words_as_xamlfit(int exit, string starts)
+    {
+        var line3 = ReportMarkdown.ToMarkdown(Demo(), "t", exit, Lang.ZhHant).Split('\n')[2];
+        Assert.StartsWith(starts, line3);
+    }
+
     [Fact]
     public void The_header_carries_the_counts_and_the_scan_size()
     {

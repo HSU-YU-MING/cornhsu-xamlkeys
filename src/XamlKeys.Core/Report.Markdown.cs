@@ -44,14 +44,19 @@ public static class ReportMarkdown
 
         sb.Append(L.Note("## XamlKeys - resource key audit\n\n"));
 
-        var verdict = L.Note(exitCode switch
+        // ⚠ 這一行是 XamlAudit 合併留言那張表的一格（report.sh 拿第 3 行），所以要跟另外三支同一個形狀：
+        //   「判定 · **N fail**, N warn, N info · …」、exit 3 寫明 (exit 3)、其他碼照實寫 exit N
+        //   （2026-12-24 稽核）。另外三支用 emoji 與 ·；這支的輸出一律 ASCII（OutputContractTests），
+        //   所以用 GitHub 短碼與 &middot; —— 在留言裡算繪出來一模一樣。
+        var verdict = exitCode switch
         {
-            0 => ":white_check_mark: **PASS**",
-            3 => ":warning: **NOT TRUSTWORTHY**",
-            _ => ":x: **FAIL**",
-        });
+            0 => L.Note(":white_check_mark: **PASS**"),
+            1 => L.Note(":x: **FAIL**"),
+            3 => L.Note(":warning: **NOT TRUSTWORTHY** (exit 3)"),
+            _ => $"exit {exitCode.ToString(inv)}",
+        };
         sb.Append(L.Note(string.Create(inv,
-            $"{verdict} - **{fail} fail**, {warn} warn, {info} info - " +
+            $"{verdict} &middot; **{fail} fail**, {warn} warn, {info} info &middot; " +
             $"{r.XamlFiles} XAML file(s), {r.Dictionaries} dictionar(ies), {r.KeysDefined} key(s), {r.References} reference(s); " +
             $"merged dictionaries resolved {r.MergeEdgesResolved}/{r.MergeEdges} ({r.Coverage.ToString("F1", inv)}%)\n\n")));
 

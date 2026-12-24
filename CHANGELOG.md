@@ -65,6 +65,11 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `--help`、`--rules`、兩份 README 的選項說明與 Action 的 `min-coverage` 說明都補上了。
 - **JSON 報告記著 `exitCode: 1`，行程卻是 exit 2**（後面的 `--sarif`／`--html`／`--md` 寫不出去時）。見上面 Upgrading；
   `docs/report.schema.json` 的 `exitCode` 現在寫明只會是 0、1、3。
+- **Markdown 報告第 3 行（XamlAudit 合併留言那張表的一格）跟另外三支不同形狀。** 現在是
+  `:x: **FAIL** &middot; **1 fail**, 0 warn, 0 info &middot; …`，exit 3 寫 `:warning: **NOT TRUSTWORTHY** (exit 3)`，
+  其他碼照實寫 `exit N`；中文跟 XamlFit 同一套字（「沒通過」「結果不能信（exit 3）」，以前寫「不通過」）。
+  另外三支用 emoji 與 `·`；這支的輸出一律 ASCII，所以用 GitHub 短碼與 `&middot;`，在留言裡算繪出來一樣。
+  拿 `:x: **FAIL**` grep 的照樣對得上；拿 ` - **` 當分隔切欄的要改。
 - **`--screen` 一次都沒判定到時，exit 3 卻一個字理由都沒有。** 現在 stderr 印
   `result is not trustworthy: no recorded lookup could be decided (...)`（`--lang zh-Hant` 有中文）。
 - **`--only` 之下 `summary.unusedDefinitions` 與結尾「the N unused finding(s) cover M definition(s)」還是全專案的數字**，
