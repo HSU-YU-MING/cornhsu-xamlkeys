@@ -388,20 +388,78 @@ public class CliExitPathTests : IDisposable
         Assert.Equal(1, exit);
     }
 
-    // entries 缺了或不是陣列：這條**只**守「不能變成全部壓掉」（fail closed）。
-    // ⚠ 刻意不釘 1 還是 2：現在是 1（Baseline.Load 默默當成空的），而設定檔的型別錯誤是 exit 2
-    //   （「打錯字的設定靜默失效」）。baseline 要不要比照是產品的決定，2026-12-24 稽核已回報，
-    //   不在測試裡先替它選邊。只收 1 或 2 —— 崩潰（未處理例外）的退出碼不是這兩個，照樣會紅。
+    // entries 缺了、不是陣列、或裡面有不是字串的東西：exit 2，跟設定檔的型別錯誤同一條規矩
+    // （「打錯字的設定靜默失效」）。以前這裡默默當成空的 baseline —— 一條都不壓、exit 1，
+    // 看起來像「已收編的債全部重新變紅」，使用者要猜是哪裡壞了。2026-12-24 稽核之後定成 exit 2。
+    // ⚠ 這條也守「不能變成全部壓掉」：exit 2 本來就不是 0。
     [Theory]
     [InlineData("""{ "keyVersion": 1 }""")]
     [InlineData("""{ "keyVersion": 1, "entries": "everything" }""")]
-    public void A_baseline_with_malformed_entries_never_suppresses_everything(string baseline)
+    [InlineData("""{ "keyVersion": 1, "entries": [1] }""")]
+    [InlineData("""{ "keyVersion": 1, "entries": [null] }""")]
+    [InlineData("""[]""")]
+    [InlineData("""1""")]
+    public void A_malformed_baseline_is_an_input_error(string baseline)
     {
         var bl = Path.Combine(Dir(), "b.json");
         File.WriteAllText(bl, baseline);
 
-        var (exit, _, _) = Run("--min-coverage", "0", "--baseline", bl, TestPaths.Demo);
-        Assert.True(exit is 1 or 2, $"expected 1 (findings kept) or 2 (input error), got {exit}");
+        var (exit, _, err) = Run("--min-coverage", "0", "--baseline", bl, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("baseline", err);
+        Assert.DoesNotContain("Unhandled exception", err);
+    }
+
+    // 設定檔的值型別錯：以前是未處理的 InvalidOperationException（Windows 上退出碼 -532462766），
+    // 不在 0–3 之內。自動撿到的設定檔來自被掃的 PR，所以 PR 作者可以讓工具崩潰、不出任何報告。
+    [Theory]
+    [InlineData("""{ "severities": { "unused": 1 } }""")]
+    [InlineData("""{ "severities": { "unused": null } }""")]
+    [InlineData("""{ "externalDictionaries": [1] }""")]
+    [InlineData("""{ "externalDictionaries": ["x"] }""")]
+    [InlineData("""{ "externalDictionaries": [{ "assembly": 5, "path": "a" }] }""")]
+    [InlineData("""{ "externalDictionaries": [{ "assembly": "A", "path": [] }] }""")]
+    [InlineData("""{ "themeFiles": { "dark": 1 } }""")]
+    [InlineData("""{ "themeFiles": { "dusk": ["x"] } }""")]
+    public void A_wrongly_typed_config_is_exit_two_not_a_crash(string config)
+    {
+        var cfg = Path.Combine(Dir(), "c.json");
+        File.WriteAllText(cfg, config);
+
+        var (exit, _, err) = Run("--config", cfg, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.DoesNotContain("Unhandled exception", err);
+
+        // 同一份放進被掃的樹裡（自動撿到的那條路）
+        var root = CleanProject();
+        File.WriteAllText(Path.Combine(root, "xamlkeys.config.json"), config);
+        var (exitAuto, _, errAuto) = Run(root);
+        Assert.Equal(2, exitAuto);
+        Assert.DoesNotContain("Unhandled exception", errAuto);
+    }
+
+    [Fact] // --config 指到資料夾：讀檔丟的是 UnauthorizedAccessException，以前沒人接
+    public void A_config_path_that_is_a_folder_is_exit_two_not_a_crash()
+    {
+        var folder = Dir();
+
+        var (exit, _, err) = Run("--config", folder, TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.Contains("cannot read config", err);
+        Assert.DoesNotContain("Unhandled exception", err);
+
+        // --rules 那條路也讀設定檔
+        var (rulesExit, _, rulesErr) = Run("--rules", "--config", folder);
+        Assert.Equal(2, rulesExit);
+        Assert.Contains("cannot read config", rulesErr);
+    }
+
+    [Fact] // --baseline 指到資料夾
+    public void A_baseline_path_that_is_a_folder_is_exit_two()
+    {
+        var (exit, _, err) = Run("--min-coverage", "0", "--baseline", Dir(), TestPaths.Demo);
+        Assert.Equal(2, exit);
+        Assert.DoesNotContain("Unhandled exception", err);
     }
 
     [Fact] // baseline 的 keyVersion 對不上（含整個缺）是 exit 2，並且叫人重產

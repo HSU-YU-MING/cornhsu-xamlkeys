@@ -199,11 +199,10 @@ if (rules)
         return 2;
     }
 
+    // Config.Load 自己把讀不到（不存在、是資料夾）轉成 ConfigException，所以這裡只要接那一種。
     Config rulesConfig;
     try { rulesConfig = configPath is not null ? Config.Load(configPath) : new Config(); }
     catch (ConfigException ex) { Console.Error.WriteLine(Report.OneLine(ex.Message)); return 2; }
-    catch (FileNotFoundException) { Console.Error.WriteLine($"config not found: {configPath}"); return 2; }
-    catch (DirectoryNotFoundException) { Console.Error.WriteLine($"config not found: {configPath}"); return 2; }
 
     // ⚠ ── 在 OEM 字碼頁的主控台上是亂碼（CI 的 runner 是 437）。這條路印完就 return，
     //   所以在這裡設 UTF-8 不會動到任何既有輸出的位元組；設不起來就吞掉，印得醜不改退出碼。
@@ -240,14 +239,9 @@ try
 {
     if (configPath is null && DefaultConfigIn(root) is { } found) autoDiscoveredConfig = found;
 
+    // 指名的檔不存在或是資料夾：Config.Load 丟 ConfigException（「cannot read config …」），下面接。
     var effective = configPath ?? autoDiscoveredConfig;
     config = effective is not null ? Config.Load(effective) : new Config();
-
-    if (configPath is not null && !File.Exists(configPath))
-    {
-        Console.Error.WriteLine($"config not found: {configPath}");
-        return 2;
-    }
 }
 catch (ConfigException ex)
 {

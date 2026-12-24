@@ -16,6 +16,10 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 - **`summary.configOverrides` 會比以前常是 `true`。** 設定檔（或命令列）寫了 `dialect`、`failOn`、`themeFiles`
   的話，它現在也算「有非預設設定」。被掃的樹裡自動撿到的設定檔寫了這幾個欄位，stderr 也會印那句
   `note: using '…' found in the scanned tree`。結果（finding 與退出碼）不變。
+- **壞掉的 baseline 現在是 exit 2，不再默默當成空的。** `entries` 缺了、不是陣列、或裡面有不是字串的
+  東西（以及根本不是 JSON 物件的 baseline）以前一條都不壓、exit 1；現在是 exit 2 並說
+  「regenerate it with --write-baseline」。`--write-baseline` 寫出來的檔一直都是對的形狀，手改過的才會碰到。
+- **`themeFiles` 裡不認得的鍵現在是 exit 2**（例如打錯字的 `"drak"`），跟頂層不認得的屬性同一條規矩。
 
 ### Fixed
 
@@ -27,6 +31,10 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `docs/config-schema.md` 寫的「任何非預設值 → `configOverrides: true`」現在是實話。
 - **那句 note 會把你自己的旗標算到設定檔頭上。** 一個 `{}` 的設定檔加上 `--exclude zzz`
   就印「它改了設定」。現在只看設定檔本身。
+- **型別寫錯的設定檔或 baseline 會讓工具崩潰**（未處理例外，Windows 上退出碼 -532462766，不在 0–3 之內）：
+  `{"severities":{"unused":1}}`、`{"externalDictionaries":[1]}`、`[]` 當 baseline、`--config` 指到資料夾……
+  現在一律 exit 2、訊息指到欄位。自動撿到的設定檔來自被掃的 PR，所以以前 PR 作者可以讓稽核崩潰、
+  一份報告都不出（閘門仍是紅的，不是假綠燈，但「2 = 設定或輸入錯誤」那條約定破了）。
 
 ## [0.6.0] - 2026-12-17
 

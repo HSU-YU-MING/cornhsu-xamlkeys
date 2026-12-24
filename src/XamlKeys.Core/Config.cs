@@ -85,8 +85,11 @@ public sealed class Config
     public static Config Load(string path)
     {
         string text;
+        // ⚠ 指到資料夾時丟的是 UnauthorizedAccessException，不是 IOException —— 以前沒人接，崩潰、
+        //   退出碼不在 0–3 之內（2026-12-24 稽核）。
         try { text = File.ReadAllText(path); }
-        catch (IOException ex) { throw new ConfigException($"cannot read config '{path}': {ex.Message}"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { throw new ConfigException($"cannot read config '{path}': {ex.Message}"); }
 
         JsonDocument doc;
         try { doc = JsonDocument.Parse(text, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }); }
@@ -127,8 +130,14 @@ public sealed class Config
                             throw new ConfigException("externalDictionaries must be an array");
                         foreach (var e in prop.Value.EnumerateArray())
                         {
-                            var asm = e.TryGetProperty("assembly", out var a) ? a.GetString() : null;
-                            var p = e.TryGetProperty("path", out var pp) ? pp.GetString() : null;
+                            // ⚠ 每一個值都先看型別再讀：JsonElement 對型別不對的值呼叫 TryGetProperty／GetString
+                            //   丟的是 InvalidOperationException，不是 ConfigException —— 以前就這樣崩潰
+                            if (e.ValueKind != JsonValueKind.Object ||
+                                !e.TryGetProperty("assembly", out var a) || a.ValueKind != JsonValueKind.String ||
+                                !e.TryGetProperty("path", out var pp) || pp.ValueKind != JsonValueKind.String)
+                                throw new ConfigException("each externalDictionaries entry needs string 'assembly' and 'path'");
+                            var asm = a.GetString();
+                            var p = pp.GetString();
                             if (string.IsNullOrWhiteSpace(asm) || string.IsNullOrWhiteSpace(p))
                                 throw new ConfigException("each externalDictionaries entry needs 'assembly' and 'path'");
                             cfg.ExternalDictionaries[asm] = p;
@@ -138,8 +147,13 @@ public sealed class Config
                     case "themeFiles":
                         if (prop.Value.ValueKind != JsonValueKind.Object)
                             throw new ConfigException("themeFiles must be an object with 'dark' and 'light'");
-                        if (prop.Value.TryGetProperty("dark", out var dk)) ReadStringsInto(dk, cfg.DarkFiles, "themeFiles.dark");
-                        if (prop.Value.TryGetProperty("light", out var lt)) ReadStringsInto(lt, cfg.LightFiles, "themeFiles.light");
+                        foreach (var side in prop.Value.EnumerateObject())
+                        {
+                            // 不認得的鍵是錯，理由同頂層（打錯字的 "drak" 會讓那一側靜靜不生效）
+                            if (side.Name == "dark") ReadStringsInto(side.Value, cfg.DarkFiles, "themeFiles.dark");
+                            else if (side.Name == "light") ReadStringsInto(side.Value, cfg.LightFiles, "themeFiles.light");
+                            else throw new ConfigException($"themeFiles: unknown property '{side.Name}' (expected 'dark' or 'light')");
+                        }
                         break;
 
                     case "failOn":
@@ -165,6 +179,8 @@ public sealed class Config
                         {
                             var kind = ParseKind(s.Name)
                                 ?? throw new ConfigException($"severities: unknown finding kind '{s.Name}'");
+                            if (s.Value.ValueKind != JsonValueKind.String)
+                                throw new ConfigException($"severities.{s.Name} must be fail/warn/info");
                             var sev = s.Value.GetString() switch
                             {
                                 "fail" => Severity.Fail,
