@@ -304,6 +304,25 @@ public class SecurityScanHostileTests : IDisposable
     }
 
     [Fact]
+    public void F4_a_scan_root_that_is_a_link_is_refused_even_when_the_working_directory_is_elsewhere()
+    {
+        // 提交後的審查（第四輪）：目前目錄不在 checkout 裡時（`cd /; xamlkeys /checkout/src --json /checkout/src/r.json`），
+        // 外層就是掃描根，而逐段查是從根「之後」開始的 —— 根自己（PR 放的 src/）是接合點也照樣寫穿過去。
+        var real = Directory.CreateDirectory(Path.Combine(_outside.FullName, "real-src"));
+        File.WriteAllText(Path.Combine(real.FullName, "Main.xaml"), Healthy);
+        File.WriteAllText(Path.Combine(real.FullName, "App.csproj"), WinExe);
+        var root = Path.Combine(_dir.FullName, "src");
+        if (!TryDirLink(root, real.FullName)) return;
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_outside.FullName, "cwd"));
+
+        var (exit, _, err) = CliIn(elsewhere.FullName, root, "--json", Path.Combine(root, "r.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("scanned folder is itself a symbolic link or junction", err);
+        Assert.False(File.Exists(Path.Combine(real.FullName, "r.json")));
+    }
+
+    [Fact]
     public void F4_a_plain_folder_under_the_working_directory_is_still_written()
     {
         Put(Path.Combine("src", "Main.xaml"), Healthy);

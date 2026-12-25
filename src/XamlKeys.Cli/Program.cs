@@ -632,6 +632,10 @@ static string? LinkProblem(string full, string? root)
     {
         // 兩個都包含這個路徑時，一個一定是另一個的上層：短的那個就是外層
         var outer = inRoot && (!inCwd || fullRoot!.Length <= cwd.Length) ? fullRoot! : cwd;
+        // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡），逐段查是從根「之後」開始的，
+        //   根自己（checkout 裡的 src/，PR 可以把它換成接合點）沒人查。根的上層照舊不查 —— 那些不知道是誰放的（macOS 的 /tmp）。
+        if (outer == fullRoot && IsLinkItself(Path.TrimEndingDirectorySeparator(fullRoot)))
+            return "the scanned folder is itself a symbolic link or junction (reports are not written through links; write the report outside it)";
         return SourceResolver.IsPlainPathUnder(outer, full)
             ? null
             : (outer == fullRoot ? "it is inside the scanned folder" : "it is inside the working directory") +

@@ -478,6 +478,37 @@ public class SecurityScanGrowthTests : IDisposable
         Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
     }
 
+    [Fact]
+    public void F34_review_one_dictionary_merged_over_and_over_does_not_slip_past_the_step_budget()
+    {
+        // 第四輪的審查：走圖的步數上限只在「走進一本新的字典」時才扣。App 把同一本字典合併 n 次，
+        // 第二次以後那 n−1 條邊都是走過的、一步都不扣，於是走圖永遠走得完、每次查找都把 n 條邊看一遍。
+        // 鍵只定義在一本沒人合併的字典（out-of-scope），n 個不同的鍵各問一次 —— 那就是 n²。
+        var g = Growth.Of(n =>
+        {
+            static SourceLocation At(string f, int line) => new(f, line);
+            var app = new ResourceDictionaryNode { Id = 0, File = "App.xaml", Location = At("App.xaml", 1), IsApplicationScope = true };
+            var shared = new ResourceDictionaryNode { Id = 1, File = "Shared.xaml", Location = At("Shared.xaml", 1), IsStandaloneFile = true };
+            shared.OwnKeys.Add(new KeyDefinition { Key = "Other", Location = At("Shared.xaml", 2), DictionaryId = 1 });
+            for (var i = 0; i < n; i++)
+                app.Merged.Add(new MergedReference { RawSource = shared.File, Location = At("App.xaml", i + 2), ResolvedDictionaryId = 1 });
+            var lone = new ResourceDictionaryNode { Id = 2, File = "Lone.xaml", Location = At("Lone.xaml", 1), IsStandaloneFile = true };
+            for (var i = 0; i < n; i++)
+                lone.OwnKeys.Add(new KeyDefinition { Key = $"Elsewhere{i}", Location = At("Lone.xaml", i + 1), DictionaryId = 2 });
+            var dicts = new List<ResourceDictionaryNode> { app, shared, lone };
+            return () =>
+            {
+                var engine = new ScopeEngine(dicts);
+                for (var i = 0; i < n; i++)
+                {
+                    var r = engine.Lookup($"Elsewhere{i}", [], ThemeSide.Neutral);
+                    if (r.Status != LookupStatus.NotFound) throw new InvalidOperationException($"Elsewhere{i}: {r.Status}");
+                }
+            };
+        }, small: 400);
+        Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
+    }
+
     /// <summary>Application 作用域（Id 0）合併 n 本字典（Id 1..n，各 20 個鍵）＋ 一本讀不到的；另有一本沒人合併的（Id n+1）。</summary>
     private static List<ResourceDictionaryNode> MergedIntoApp(int n)
     {

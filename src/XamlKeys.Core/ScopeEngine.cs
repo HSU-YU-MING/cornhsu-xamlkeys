@@ -281,7 +281,7 @@ public sealed class ScopeEngine
         var visited = new HashSet<int>();
         foreach (var id in scopes)
             foreach (var d in Walk(id, visited))
-                if (d.Node is null) yield return d.External!;
+                if (d.Node is null && d.External is { } external) yield return external;
     }
 
     private readonly Dictionary<int, Dictionary<string, List<KeyDefinition>>> _ownKeys = [];
@@ -344,7 +344,7 @@ public sealed class ScopeEngine
         var externals = new List<string>();
         foreach (var d in Walk(dictId, []))
             if (d.Node is { } node) order.AddRange(node.OwnKeys);
-            else externals.Add(d.External!);
+            else if (d.External is { } external) externals.Add(external);
 
         var byKey = new Dictionary<string, List<KeyDefinition>>(StringComparer.Ordinal);
         foreach (var d in order)
@@ -358,13 +358,15 @@ public sealed class ScopeEngine
 
     /// <summary>
     /// 從一本字典沿合併邊走：先給字典自己（Node），再依方言的順序給它合併進來的 —— 讀不到的那一條給 External。
-    /// 走過的（<paramref name="visited"/>）不再走。
+    /// 走過的（<paramref name="visited"/>）不再走，但那條邊照樣給一筆 (null, null)。
     /// </summary>
     /// <remarks>
     /// ⚠ 用自己的堆疊，不遞迴（2026-12-25 資安掃描 F29）：合併鏈的長度是被掃的 repo 決定的（每個檔最多 511 層行內字典，
     ///   檔與檔之間再用 Source= 接下去），一層一個 stack frame 的話，幾個小檔就讓行程 stack overflow —— 那個例外接不住，
     ///   行程直接死掉、退出碼不在 0–3。XamlScanner.MaxElementDepth 擋的是同一種死法，只是在元素樹上。
     ///   順序跟遞迴版完全一樣（先序：自己 → 第一個合併的整棵 → 第二個…）。
+    /// ⚠ 走過的邊也要給一筆（2026-12-25 第四輪的自動安全審查）：WalkLookup 的步數上限是數這裡給出來的筆數，
+    ///   以前只有走進新字典才給，同一本被合併 n 次時後面 n−1 條邊一步都不扣，上限擋不住，每次查找都看完 n 條邊。
     /// </remarks>
     private IEnumerable<(ResourceDictionaryNode? Node, string? External)> Walk(int dictId, HashSet<int> visited)
     {
@@ -398,6 +400,7 @@ public sealed class ScopeEngine
                     yield return (child, null);
                     stack.Push(MergedInOrder(child).GetEnumerator());
                 }
+                else yield return (null, null);   // 走過的：沒有新東西，但這條邊看過了 —— 讓呼叫端的步數上限扣得到
             }
         }
         finally
