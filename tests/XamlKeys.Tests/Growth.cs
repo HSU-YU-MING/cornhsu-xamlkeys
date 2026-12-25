@@ -40,10 +40,30 @@ internal static class Growth
                 {
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
-                    if (ThreadCpu() is { } before)
+                    // ⚠ 量的那一段不准整理記憶體（照 XamlContrast 的 Growth）。「量這條執行緒的 CPU」擋不住它：
+                    //   別的測試類別平行配置的垃圾，會在這條執行緒下一次配置時被整理、算在這條執行緒頭上。
+                    //   2026-12-25 PR #44：F34_review_misses 單獨跑 1.0～1.1，整套跑時偶爾跳到 1.5～2.0（大的那一輪從 22 ms 變 83 ms）。
+                    var noGc = GC.TryStartNoGCRegion(240_000_000);
+                    try
                     {
+                        if (ThreadCpu() is { } before)
+                        {
+                            run();
+                            return ThreadCpu()!.Value - before;
+                        }
+                        // 沒有執行緒 CPU 可讀的系統（macOS）也在鎖與「不准整理」裡面量（XamlContrast 的 macOS CI 踩過）
+                        var wall = System.Diagnostics.Stopwatch.StartNew();
                         run();
-                        return ThreadCpu()!.Value - before;
+                        return wall.Elapsed.TotalSeconds;
+                    }
+                    finally
+                    {
+                        // 區段可能已經自己結束（配置超過額度、或別的執行緒整理了記憶體），那時再 End 會丟例外
+                        if (noGc && System.Runtime.GCSettings.LatencyMode == System.Runtime.GCLatencyMode.NoGCRegion)
+                        {
+                            try { GC.EndNoGCRegion(); }
+                            catch (InvalidOperationException) { }
+                        }
                     }
                 }
             var clock = System.Diagnostics.Stopwatch.StartNew();

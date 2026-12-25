@@ -627,6 +627,15 @@ static string? LinkProblem(string full, string? root)
             : "it is inside the scanned folder and goes through a symbolic link or junction, or names a ':' stream " +
               "(reports are not written through links)";
 
+    // 掃描根外面、但在目前目錄底下（CI 的 checkout：掃 src/、報告寫在 checkout 根的 reports/）—— 那些資料夾一樣是被掃的
+    // 分支放的，每一段都查（提交後的審查：第一版只把掃描根當成不可信）。目前目錄以上照舊只查最後一段
+    var cwd = Path.GetFullPath(Directory.GetCurrentDirectory());
+    if (SourceResolver.IsUnder(cwd, full))
+        return SourceResolver.IsPlainPathUnder(cwd, full)
+            ? null
+            : "it is inside the working directory and goes through a symbolic link or junction, or names a ':' stream " +
+              "(reports are not written through links)";
+
     return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
 }
 

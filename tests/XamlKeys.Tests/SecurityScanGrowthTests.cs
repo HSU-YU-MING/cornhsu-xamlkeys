@@ -431,6 +431,35 @@ public class SecurityScanGrowthTests : IDisposable
         Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
     }
 
+    [Fact]
+    public void F34_review_the_same_key_in_every_page_does_not_make_each_lookup_visit_every_page()
+    {
+        // 第二輪的自動安全審查：每個畫面自己的 <Window.Resources> 都定義 Accent，n 個畫面各問一次自己的。
+        // 第一版每次查找都把 n 本「有 Accent 的字典」逐本往上找 —— n²，而走圖第一步就命中了。
+        var g = Growth.Of(n =>
+        {
+            static SourceLocation At(string f, int line) => new(f, line);
+            var app = new ResourceDictionaryNode { Id = 0, File = "App.xaml", Location = At("App.xaml", 1), IsApplicationScope = true };
+            var dicts = new List<ResourceDictionaryNode> { app };
+            for (var i = 1; i <= n; i++)
+            {
+                var page = new ResourceDictionaryNode { Id = i, File = $"P{i}.xaml", Location = At($"P{i}.xaml", 1) };
+                page.OwnKeys.Add(new KeyDefinition { Key = "Accent", Location = At(page.File, 2), DictionaryId = i });
+                dicts.Add(page);
+            }
+            return () =>
+            {
+                var engine = new ScopeEngine(dicts);
+                for (var i = 1; i <= n; i++)
+                {
+                    var r = engine.Lookup("Accent", [i], ThemeSide.Neutral);
+                    if (r.Status != LookupStatus.Found || r.Definition!.DictionaryId != i) throw new InvalidOperationException($"P{i}: {r.Status}");
+                }
+            };
+        }, small: 400);
+        Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
+    }
+
     /// <summary>Application 作用域（Id 0）合併 n 本字典（Id 1..n，各 20 個鍵）＋ 一本讀不到的；另有一本沒人合併的（Id n+1）。</summary>
     private static List<ResourceDictionaryNode> MergedIntoApp(int n)
     {

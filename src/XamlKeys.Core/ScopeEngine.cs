@@ -109,44 +109,66 @@ public sealed class ScopeEngine
     private LookupResult Resolve(string key, List<int> scopes, int chainId, ThemeSide side)
     {
         _definedIn ??= BuildDefinedIn();
-        var position = new Dictionary<int, int>();
-        for (var i = 0; i < scopes.Count; i++) position.TryAdd(scopes[i], i);
+        if (!_definedIn.TryGetValue(key, out var holders)) return Missing(scopes, chainId);
 
-        var best = int.MaxValue;
-        ResourceDictionaryNode? winner = null;
-        var tied = false;
-        if (_definedIn.TryGetValue(key, out var holders))
-            foreach (var node in holders)
-            {
-                if (!OwnKeysOf(node)[key].Any(def => SideMatches(def, side))) continue;
-                var at = FirstScopeReaching(node.Id, position);
-                if (at < best) { best = at; winner = node; tied = false; }
-                else if (at == best && at != int.MaxValue) tied = true;
-                if (best == 0 && tied) break;   // 不會更前面了，反正要走圖
-            }
-
-        if (winner is null) return Missing(scopes, chainId);
-        if (tied) return WalkLookup(key, scopes, side);
-        return new LookupResult(LookupStatus.Found, OwnKeysOf(winner)[key].First(def => SideMatches(def, side)));
+        // ⚠ 第二輪的自動安全審查：第一版每次查找都把「有這個鍵的字典」逐本往上找一遍。同一個鍵常常定義在很多本
+        //   （每個畫面自己的 <Window.Resources> 都有一個 Accent），n 個畫面各問一次就是 n²，而走圖第一步就命中了。
+        //   所以先照鏈的順序看作用域**自己的**鍵，碰到第一個有合併別本字典的作用域就停 —— 走圖也是先看作用域自己的鍵、
+        //   再進它合併的，所以停之前命中的就是走圖的答案。步數上限跟候選本數一樣多（往上找至少要碰每一本候選，這段不會比它貴）。
+        //   ⚠ 第一版這裡是「沿合併圖走一小段」，答案一樣，但每次查找都要配置走訪用的物件；
+        //   單獨量，F34_review_misses 的兩種情況成長從 1.06 升到 1.33，整套跑時紅（垃圾回收算在這條執行緒上）。這一段不配置任何東西。
+        var budget = holders.Count + 8;
+        for (var i = 0; i < scopes.Count && i < budget; i++)
+        {
+            if (!_byId.TryGetValue(scopes[i], out var scope)) continue;
+            if (OwnKeysOf(scope).TryGetValue(key, out var own))
+                foreach (var def in own)
+                    if (SideMatches(def, side)) return new LookupResult(LookupStatus.Found, def);
+            if (scope.Merged.Count > 0) break;
+        }
+        return Upward(key, holders, scopes, chainId, side);
     }
 
-    /// <summary>鏈上第一個（位置最小的）走得到 <paramref name="dictId"/> 的作用域；都走不到是 int.MaxValue。往上沿「誰合併我」找。</summary>
-    /// <remarks>刻意不記：記的話一筆查找要留「候選字典數」筆，一個鍵定義在 N 本、從 R 條不同的鏈查，就是 R × N 筆留著不放。</remarks>
-    private int FirstScopeReaching(int dictId, Dictionary<int, int> position)
+    private const int Several = int.MinValue;
+
+    /// <summary>
+    /// 從有這個鍵的字典往**上**沿「誰合併我」找，看鏈上第一個走得到它們的作用域是哪一個。
+    /// 所有候選共用一次搜尋：每本字典記「走得到哪一本候選」，兩本以上記成 <see cref="Several"/>（每本最多進佇列兩次）。
+    /// </summary>
+    /// <remarks>
+    /// 以前是每本候選各自往上找一遍，n 本候選共用同一串上層時，那串上層就被走 n 次。
+    /// 刻意不跨查找記住：記的話一個鍵要留它整個上層的那麼多筆，F34 那條 L 層的鏈就又是 L²/2。
+    /// </remarks>
+    private LookupResult Upward(string key, List<ResourceDictionaryNode> holders, List<int> scopes, int chainId, ThemeSide side)
     {
         _parents ??= BuildParents();
-        var best = int.MaxValue;
-        var seen = new HashSet<int> { dictId };
+        var reachedFrom = new Dictionary<int, int>();
         var queue = new Queue<int>();
-        queue.Enqueue(dictId);
-        while (queue.Count > 0 && best > 0)
+        foreach (var node in holders)
+            if (OwnKeysOf(node)[key].Any(def => SideMatches(def, side)) && reachedFrom.TryAdd(node.Id, node.Id))
+                queue.Enqueue(node.Id);
+        while (queue.Count > 0)
         {
             var id = queue.Dequeue();
-            if (position.TryGetValue(id, out var at) && at < best) best = at;
-            if (_parents.TryGetValue(id, out var ps))
-                foreach (var p in ps) if (seen.Add(p)) queue.Enqueue(p);
+            if (!_parents.TryGetValue(id, out var ps)) continue;
+            var from = reachedFrom[id];
+            foreach (var p in ps)
+            {
+                if (!reachedFrom.TryGetValue(p, out var had)) { reachedFrom[p] = from; queue.Enqueue(p); }
+                else if (had != Several && had != from) { reachedFrom[p] = Several; queue.Enqueue(p); }
+            }
         }
-        return best;
+
+        // 鏈上第一個走得到候選的作用域（同一本在鏈上出現兩次，只算前面那次）
+        var best = int.MaxValue;
+        var winner = 0;
+        var seen = new HashSet<int>();
+        for (var i = 0; i < scopes.Count && best == int.MaxValue; i++)
+            if (seen.Add(scopes[i]) && reachedFrom.TryGetValue(scopes[i], out var from)) { best = i; winner = from; }
+
+        if (best == int.MaxValue) return Missing(scopes, chainId);
+        if (winner == Several) return WalkLookup(key, scopes, side);   // 先後要看合併順序
+        return new LookupResult(LookupStatus.Found, OwnKeysOf(_byId[winner])[key].First(def => SideMatches(def, side)));
     }
 
     private LookupResult Missing(List<int> scopes, int chainId)
@@ -384,8 +406,14 @@ public sealed class ScopeEngine
     /// </summary>
     private static IEnumerable<MergedReference> MergedInOrder(ResourceDictionaryNode d) =>
         d.Dialect == XamlDialect.Wpf
-            ? Enumerable.Reverse(d.Merged)      // WPF：後宣告的贏 → 反向先查
+            ? Backwards(d.Merged)               // WPF：後宣告的贏 → 反向先查
             : d.Merged;                          // WinUI：宣告順序先查
+
+    // ⚠ 不用 Enumerable.Reverse：它第一次 MoveNext 就把整串複製一份，走圖只走幾步也要付整串的錢（有步數上限的那段走圖靠這個）
+    private static IEnumerable<MergedReference> Backwards(List<MergedReference> list)
+    {
+        for (var i = list.Count - 1; i >= 0; i--) yield return list[i];
+    }
 
     /// <summary>某個作用域裡被重複定義、而且「後面那個永遠贏不了」的鍵。依側分開算 ——
     /// Dark 與 Light 各定義一次不是覆蓋，那是正常的雙主題寫法。</summary>

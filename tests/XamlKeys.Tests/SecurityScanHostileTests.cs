@@ -68,10 +68,13 @@ public class SecurityScanHostileTests : IDisposable
         return p.ExitCode == 0 && Directory.Exists(link);
     }
 
-    private static (int Exit, string Out, string Err) Cli(params string[] args)
+    private static (int Exit, string Out, string Err) Cli(params string[] args) => CliIn(null, args);
+
+    private static (int Exit, string Out, string Err) CliIn(string? workingDirectory, params string[] args)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
+            WorkingDirectory = workingDirectory ?? "",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             StandardOutputEncoding = Encoding.UTF8,
@@ -265,6 +268,35 @@ public class SecurityScanHostileTests : IDisposable
             Assert.True(File.Exists(Path.Combine(real.FullName, "r.json")), err);
         }
         finally { Directory.Delete(linkedFolder); }   // 拿掉連結本身，不碰它指到的地方
+    }
+
+    [Fact]
+    public void F4_a_linked_folder_under_the_working_directory_is_refused_even_outside_the_scan_root()
+    {
+        // 提交後的審查（第二輪）：CI 的 checkout 是目前目錄，掃的是 src/、報告寫在 checkout 根的 reports/ ——
+        // 那個資料夾一樣是被掃的分支放的。第一版只把掃描根當成不可信，這裡只查最後一段，接合點就穿過去了。
+        Put(Path.Combine("src", "Main.xaml"), Healthy);
+        Put(Path.Combine("src", "App.csproj"), WinExe);
+        if (!TryDirLink(Path.Combine(_dir.FullName, "reports"), _outside.FullName)) return;
+
+        var (exit, _, err) = CliIn(_dir.FullName, Path.Combine(_dir.FullName, "src"), "--json", Path.Combine("reports", "r.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("symbolic link or junction", err);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_outside.FullName));
+    }
+
+    [Fact]
+    public void F4_a_plain_folder_under_the_working_directory_is_still_written()
+    {
+        Put(Path.Combine("src", "Main.xaml"), Healthy);
+        Put(Path.Combine("src", "App.csproj"), WinExe);
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, "reports"));
+
+        var (exit, _, err) = CliIn(_dir.FullName, Path.Combine(_dir.FullName, "src"), "--json", Path.Combine("reports", "r.json"));
+
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(Path.Combine(_dir.FullName, "reports", "r.json")), err);
     }
 
     [Fact]
