@@ -632,13 +632,20 @@ static string? LinkProblem(string full, string? root)
     {
         // 兩個都包含這個路徑時，一個一定是另一個的上層：短的那個就是外層
         var outer = inRoot && (!inCwd || fullRoot!.Length <= cwd.Length) ? fullRoot! : cwd;
+        // ⚠ 第五輪的審查：目前目錄不在 checkout 裡、掃的又是 checkout 深處（`xamlkeys /checkout/a/b/src`）時，
+        //   外層是掃描根，根的上層（PR 放的 a/、a/b/）是連結就沒人查。checkout 的根認得出來：往上**最外層**有 `.git` 的那一個。
+        //   取最外層，不取最近的：最近的那個可能是 PR 自己放的 `.git` 檔（把邊界往下拉、讓上面那段不被查）。
+        //   找不到 `.git` 就照舊（不知道根的上層是誰放的，例如 macOS 的 /tmp）。
+        if (fullRoot is not null && OutermostCheckout(fullRoot) is { } checkout
+            && SourceResolver.IsUnder(checkout, full) && checkout.Length < outer.Length)
+            outer = checkout;
         // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡），逐段查是從根「之後」開始的，
         //   根自己（checkout 裡的 src/，PR 可以把它換成接合點）沒人查。根的上層照舊不查 —— 那些不知道是誰放的（macOS 的 /tmp）。
         if (outer == fullRoot && IsLinkItself(Path.TrimEndingDirectorySeparator(fullRoot)))
             return "the scanned folder is itself a symbolic link or junction (reports are not written through links; write the report outside it)";
         return SourceResolver.IsPlainPathUnder(outer, full)
             ? null
-            : (outer == fullRoot ? "it is inside the scanned folder" : "it is inside the working directory") +
+            : (outer == fullRoot ? "it is inside the scanned folder" : outer == cwd ? "it is inside the working directory" : "it is inside the checkout") +
               " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
     }
 
@@ -660,6 +667,23 @@ static bool IsLinkItself(string full)
     {
         return false;
     }
+}
+
+/// <summary>掃描根（含）往上**最外層**有 <c>.git</c>（資料夾或檔）的那一個；沒有就是 null。</summary>
+/// <remarks>只問路徑上的每一層有沒有那個名字，不往下讀、不跟連結以外的東西走；讀不到的那一層當成沒有。</remarks>
+static string? OutermostCheckout(string fullRoot)
+{
+    string? found = null;
+    try
+    {
+        for (var dir = new DirectoryInfo(fullRoot); dir is not null; dir = dir.Parent)
+        {
+            var git = Path.Combine(dir.FullName, ".git");
+            if (Directory.Exists(git) || File.Exists(git)) found = Path.TrimEndingDirectorySeparator(dir.FullName);
+        }
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { }
+    return found;
 }
 
 /// <summary>旗標的值：必填，且不得以 - 開頭 —— 否則 `--json --msbuild` 會把下一個旗標吃成路徑。</summary>

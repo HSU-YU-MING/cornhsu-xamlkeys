@@ -103,7 +103,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
     設定檔可能在收緊門檻）；要用它就 `--config` 明寫。`--json`／`--sarif`／`--html`／`--md`／`--write-baseline`
     的路徑**本身**是連結時 exit 2、不寫；路徑在**掃描根底下、或目前目錄底下**的話，從那裡到檔的每一段資料夾
     也都不能是連結（PR 可以把 checkout 裡的 `reports/` 換成連結 —— 掃的是 `src/`、報告寫在 checkout 根的情形也一樣）。
-    掃描根**自己**是連結時，報告也不寫在它底下（目前目錄不在 checkout 裡時也一樣）。
+    掃描根**自己**是連結、或 checkout 的根（往上最外層有 `.git` 的資料夾）到掃描根之間有一段是連結時，
+    報告也不寫在它底下（目前目錄不在 checkout 裡時也一樣）。
     兩者外面的中間資料夾是連結照舊可以，例如 macOS 的 `/tmp`。
   - **讓行程直接死掉的**（退出碼不在 0–3）：合併鏈很長時查找一層一個 stack frame（現在用自己的堆疊）、
     屬性值裡幾萬層 `{StaticResource {StaticResource …}}`（超過 64 層的那一段算成看不懂的引用，有計數）、

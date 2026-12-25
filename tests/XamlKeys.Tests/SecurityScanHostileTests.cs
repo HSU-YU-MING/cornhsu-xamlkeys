@@ -323,6 +323,42 @@ public class SecurityScanHostileTests : IDisposable
     }
 
     [Fact]
+    public void F4_a_link_above_the_scan_root_inside_the_checkout_is_refused_too()
+    {
+        // 提交後的審查（第五輪）：目前目錄在 checkout 外面、掃的是 checkout 深處，根自己不是連結、根的上層（PR 放的 mid/）是 ——
+        // 報告就從 mid/ 寫出去。checkout 的根由 `.git` 認出來，從那裡往下每一段都查。
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, ".git"));
+        var real = Directory.CreateDirectory(Path.Combine(_outside.FullName, "real-mid"));
+        var src = Directory.CreateDirectory(Path.Combine(real.FullName, "src"));
+        File.WriteAllText(Path.Combine(src.FullName, "Main.xaml"), Healthy);
+        File.WriteAllText(Path.Combine(src.FullName, "App.csproj"), WinExe);
+        if (!TryDirLink(Path.Combine(_dir.FullName, "mid"), real.FullName)) return;
+        var root = Path.Combine(_dir.FullName, "mid", "src");
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_outside.FullName, "cwd"));
+
+        var (exit, _, err) = CliIn(elsewhere.FullName, root, "--json", Path.Combine(root, "r.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("inside the checkout", err);
+        Assert.False(File.Exists(Path.Combine(src.FullName, "r.json")));
+    }
+
+    [Fact]
+    public void F4_a_plain_checkout_scanned_from_elsewhere_is_still_written()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, ".git"));
+        Put(Path.Combine("a", "src", "Main.xaml"), Healthy);
+        Put(Path.Combine("a", "src", "App.csproj"), WinExe);
+        var root = Path.Combine(_dir.FullName, "a", "src");
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_outside.FullName, "cwd"));
+
+        var (exit, _, err) = CliIn(elsewhere.FullName, root, "--json", Path.Combine(root, "r.json"));
+
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(Path.Combine(root, "r.json")), err);
+    }
+
+    [Fact]
     public void F4_a_plain_folder_under_the_working_directory_is_still_written()
     {
         Put(Path.Combine("src", "Main.xaml"), Healthy);
