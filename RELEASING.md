@@ -4,6 +4,10 @@
 從 tag 導出版本 → build → test → `dotnet pack` → NuGet Trusted Publishing（OIDC 換臨時金鑰，
 沒有長效 API key、沒有 repo secret）。
 
+**三個 job，權限各自最小**（2026-12-25 拆）：`build`（只讀 repo：核對 CHANGELOG、建置、測試、守門、打包，把套件與 Release 內容上傳成 artifact）→ `publish`（只有它拿得到 OIDC；不 checkout、不建置，只下載那一包推上 nuget.org）→ `github-release`（只有它能寫 repo；一樣只下載那一包）。跑 repo 程式碼與測試的那一段拿不到任何發版憑證。
+
+**乾跑**：Actions → release → Run workflow（`workflow_dispatch`）。只跑 `build`，版號用 CHANGELOG 最新的已發佈版本，產物在那次 run 的 artifact 裡，**什麼都不會發佈**。改了 `release.yml` 之後先乾跑一次再推 tag。
+
 ## 版本號的唯一真相源是 tag
 
 `Directory.Build.props` / csproj 裡那格固定寫 **`0.0.0-dev`**。
