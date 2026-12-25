@@ -348,10 +348,14 @@ public sealed partial class Analyzer
         var resolver = new SourceResolver(root, projFiles, config.ExternalDictionaries);
         var scanner = new XamlScanner(root, resolver);
         foreach (var f in xamlFiles) scanner.ScanFile(f);
+        // ⚠ 去重用集合，不要用 List.Contains（2026-12-25 資安掃描 F26）：同一個網址對到幾十萬個命名空間時，
+        //   每加一個都把整條清單掃一遍就是平方。清單本身的順序照舊（第一次出現的順序）。
+        var xmlnsSeen = new HashSet<(string, string)>();
         foreach (var (url, clr) in CSharpScanner.ReadXmlnsDefinitions(csFiles))
         {
+            if (!xmlnsSeen.Add((url, clr))) continue;
             if (!scanner.XmlnsMap.TryGetValue(url, out var list)) scanner.XmlnsMap[url] = list = [];
-            if (!list.Contains(clr)) list.Add(clr);
+            list.Add(clr);
         }
         scanner.LinkMergedDictionaries();
         scanner.ResolveElementTypes();
@@ -554,18 +558,18 @@ public sealed partial class Analyzer
         var literalPatterns = cs.ComposedLiteralsInCode.ToList();
         if (patterns.Count > 0 || literalPatterns.Count > 0)
         {
+            // ⚠ 建索引，不要每個定義都把全部樣式掃一遍（2026-12-25 資安掃描 F27）：定義與樣式的數量都是被掃的 repo 決定的，
+            //   同一個 FindResource("zzz" + a) 複製到一萬個檔就是一萬條樣式。索引裡同一個 (開頭, 結尾, 專案) 只記一次，
+            //   查一個鍵只碰真的是它開頭、結尾的那幾條。符合的條件跟以前逐條比完全一樣（ComposedPatternIndex 的說明）。
+            var index = new ComposedPatternIndex();
+            foreach (var p in patterns) index.Add(p.Prefix!, p.Suffix, p.Project, strict: false);
+            foreach (var l in literalPatterns) index.Add(l.Prefix, l.Suffix, l.Project, strict: true);
+
             var rescued = new HashSet<string>(StringComparer.Ordinal);
             foreach (var d in ctx.Definitions)
             {
                 var proj = ctx.ById[d.DictionaryId].ProjectDir;
-                if (!patterns.Any(p => p.Matches(d.Key)
-                                    && (p.Project is null || proj is null
-                                        || ctx.Projects.Related(p.Project).Contains(proj)))
-                    && !literalPatterns.Any(l => d.Key.Length > l.Prefix.Length + l.Suffix.Length
-                                    && d.Key.StartsWith(l.Prefix, StringComparison.Ordinal)
-                                    && d.Key.EndsWith(l.Suffix, StringComparison.Ordinal)
-                                    && (l.Project is null || proj is null
-                                        || ctx.Projects.Related(l.Project).Contains(proj))))
+                if (!index.Any(d.Key, proj is null ? null : p => ctx.Projects.Related(p).Contains(proj)))
                     continue;
                 if (Rescue(d)) rescued.Add(d.Key);
             }
@@ -716,14 +720,29 @@ public sealed partial class Analyzer
             return [xamlFile + ".cs", stem + ".cs", xamlFile + ".cpp", xamlFile + ".h", stem + ".cpp", stem + ".h", xamlFile + ".vb", stem + ".vb"];
         }
 
+        /// <remarks>
+        /// ⚠ 候選路徑是字串接出來的，不在列舉過的檔案集合裡（列舉會跳過連結）—— 2026-12-25 資安掃描 F2：
+        ///   PR 把 <c>Views/Probe.xaml.cs</c> 做成連結，這裡就讀到根外面的檔（讀不了的檔還會丟沒接住的例外、
+        ///   指到 /dev/zero 會讀到記憶體不足）。現在跟合併路徑走同一道檢查（<see cref="SourceResolver.IsPlainPathUnder"/>）：
+        ///   根底下、沒有任何一段是連結，才去碰它。是連結就當成沒有 code-behind。
+        /// </remarks>
         public string CodeBehindText(string file)
         {
             if (_codeBehindText.TryGetValue(file, out var text)) return text;
             var abs = Abs(file);
-            try { text = File.Exists(abs) ? File.ReadAllText(abs) : ""; }
-            catch (IOException) { text = ""; }
+            try
+            {
+                text = SourceResolver.IsPlainPathUnder(_root, abs, notALinkCache: _notALink) && File.Exists(abs)
+                    ? File.ReadAllText(abs) : "";
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { text = ""; }
             return _codeBehindText[file] = text;
         }
+
+        private readonly Dictionary<string, bool> _notALink = SourceResolver.NewLinkCache();
+
+        /// <summary>懸空的鍵 → 最像它的定義名（<see cref="NearMiss.Suggest"/> 的結果，含「沒有」）。</summary>
+        public Dictionary<string, string?> NearestDefined { get; } = new(StringComparer.Ordinal);
 
         /// <summary>這個 XAML 檔的 code-behind（任一候選）以完整的字提到 word。</summary>
         public bool CodeBehindMentions(string xamlFile, string word) =>
@@ -796,12 +815,38 @@ public sealed partial class Analyzer
         public List<(string Prefix, string Project)> KeyPrefixesAddedInCode { get; } = [];
 
         /// <summary>這個鍵的開頭，是不是引用所在專案（或相關專案）的 C# 用來組鍵名寫進資源的那個（規則 90）。</summary>
+        /// <remarks>
+        /// ⚠ 2026-12-25 資安掃描 F28：以前每一個引用都把整份開頭清單掃一遍（引用數 × 開頭數，兩個都是被掃的 repo 決定的）。
+        ///   現在開頭放在 <see cref="AffixTrie{T}"/> 裡，同一個 (鍵, 專案) 只算一次。
+        ///   清單是在分析中途才填好的，所以索引與快取跟著清單的長度走 —— 長度變了就重建。
+        /// </remarks>
         public bool IsAddedInCodeByPrefix(string key, string? project)
         {
+            if (_prefixIndexBuiltAt != KeyPrefixesAddedInCode.Count)
+            {
+                _prefixIndex = new AffixTrie<HashSet<string>>();
+                foreach (var (prefix, proj) in KeyPrefixesAddedInCode)
+                    _prefixIndex.GetOrAdd(prefix, () => new HashSet<string>(StringComparer.Ordinal)).Add(proj);
+                _prefixIndexBuiltAt = KeyPrefixesAddedInCode.Count;
+                _addedByPrefix.Clear();
+            }
+            if (_prefixIndex.IsEmpty) return false;
+            if (_addedByPrefix.TryGetValue((key, project), out var known)) return known;
+
             var related = Projects.Related(project);
-            return KeyPrefixesAddedInCode.Any(p => key.StartsWith(p.Prefix, StringComparison.Ordinal)
-                                                   && related.Contains(p.Project));
+            var found = false;
+            foreach (var (_, projects) in _prefixIndex.Matches(key))
+            {
+                foreach (var p in projects)
+                    if (related.Contains(p)) { found = true; break; }
+                if (found) break;
+            }
+            return _addedByPrefix[(key, project)] = found;
         }
+
+        private AffixTrie<HashSet<string>> _prefixIndex = new();
+        private int _prefixIndexBuiltAt = -1;
+        private readonly Dictionary<(string, string?), bool> _addedByPrefix = [];
 
         /// <summary>引用所在的檔屬於 UWP 專案嗎（連結進 UWP 專案的檔也算）。</summary>
         public bool InUwp(string file)
@@ -820,19 +865,39 @@ public sealed partial class Analyzer
         }
 
         /// <summary>鍵名本身、或「字串＋組出來的固定結尾」（"SukiAccentColor" ＋ $"{x}75"）出現在 C# 裡。</summary>
+        /// <remarks>
+        /// ⚠ 2026-12-25 資安掃描 F28：以前每一個引用都把兩份樣式清單整份掃一遍，而且不記答案。
+        ///   現在結尾與「開頭＋結尾」各放進索引（只碰真的是這個鍵結尾、開頭的那幾條），同一個鍵只算一次。
+        ///   三份輸入是分析途中才填好的，所以快取跟著它們的長度走，長度一變就重建（答案跟逐條比完全一樣）。
+        /// </remarks>
         public bool IsNamedInCode(string key)
         {
-            if (NamesInCode.Contains(key)) return true;
-            foreach (var s in ComposedSuffixesInCode)
-                if (key.Length >= s.Length + 3 && key.EndsWith(s, StringComparison.Ordinal)
-                    && NamesInCode.Contains(key[..^s.Length]))
-                    return true;
-            foreach (var (p, s) in ComposedNamesInCode)
-                if (key.Length > p.Length + s.Length && key.StartsWith(p, StringComparison.Ordinal)
-                    && key.EndsWith(s, StringComparison.Ordinal))
-                    return true;
-            return false;
+            var stamp = (NamesInCode.Count, ComposedSuffixesInCode.Count, ComposedNamesInCode.Count);
+            if (_namedIndexStamp != stamp)
+            {
+                _suffixIndex = new AffixTrie<string>(fromEnd: true);
+                foreach (var s in ComposedSuffixesInCode) _suffixIndex.GetOrAdd(s, () => s);
+                _composedNameIndex = new ComposedPatternIndex();
+                foreach (var (p, s) in ComposedNamesInCode) _composedNameIndex.Add(p, s, project: null, strict: true);
+                _namedInCode.Clear();
+                _namedIndexStamp = stamp;
+            }
+            if (_namedInCode.TryGetValue(key, out var known)) return known;
+            return _namedInCode[key] = Compute();
+
+            bool Compute()
+            {
+                if (NamesInCode.Contains(key)) return true;
+                foreach (var (sLen, _) in _suffixIndex.Matches(key, key.Length - 3))
+                    if (NamesInCode.Contains(key[..^sLen])) return true;
+                return _composedNameIndex.Any(key);
+            }
         }
+
+        private (int, int, int) _namedIndexStamp = (-1, -1, -1);
+        private AffixTrie<string> _suffixIndex = new(fromEnd: true);
+        private ComposedPatternIndex _composedNameIndex = new();
+        private readonly Dictionary<string, bool> _namedInCode = new(StringComparer.Ordinal);
 
         /// <summary>兩兩的變體判定快取（見 AreVariants 的檔頭）。</summary>
         public Dictionary<(int, int), bool> VariantVerdict { get; } = [];
@@ -909,10 +974,28 @@ public sealed partial class Analyzer
                 : null;
         }
 
+        /// <remarks>
+        /// ⚠ 記答案（2026-12-25 資安掃描 F30）：一串五層的 UserControl、每一層在下一層被放 n 次，以前每一處都把上一層
+        ///   整個重走一遍 —— n + n² + … + n⁵ 次查找，而且每一個 DynamicResource 引用都重來一次。
+        ///   答案只看 (類別, 鍵, 側, 專案, 深度, 走過的類別)，所以照這些記；深度與路徑都在鍵裡，
+        ///   遇到環、超過四層時的「不知道」跟以前完全一樣。
+        ///   命中時不再把找到的定義併進 <see cref="Reached"/>：第一次算的時候已經併過，而 Reached 只增不減。
+        /// </remarks>
         private (bool All, ElementUse? Missing)? HostsProvide(string cls, string key, IReadOnlyList<ThemeSide> sides,
                                                               string? project, int depth, HashSet<string> path)
         {
             if (depth > 4 || path.Contains(cls)) return null;
+            var memoKey = (cls, key, string.Join(",", sides), project, depth,
+                           string.Join("\n", path.Order(StringComparer.Ordinal)));
+            if (_hostsMemo.TryGetValue(memoKey, out var known)) return known;
+            return _hostsMemo[memoKey] = HostsProvideUncached(cls, key, sides, project, depth, path);
+        }
+
+        private readonly Dictionary<(string, string, string, string?, int, string), (bool All, ElementUse? Missing)?> _hostsMemo = [];
+
+        private (bool All, ElementUse? Missing)? HostsProvideUncached(string cls, string key, IReadOnlyList<ThemeSide> sides,
+                                                                      string? project, int depth, HashSet<string> path)
+        {
             if (ClassesCreatedInCode.Contains(cls[(cls.LastIndexOf('.') + 1)..])) return null;
             if (!UsesOfClass.TryGetValue(cls, out var uses)) return null;
 
@@ -1188,7 +1271,8 @@ public sealed partial class Analyzer
             //   兩個樣式還在用 {StaticResource ChannelItemTemplate} —— 舊版因為 App 合併了 <common:Theme/> 報成 external。
             // ⚠ 要看作用域裡**所有**讀不到的合併，不是查找回報的那一個：同時合併了函式庫的字典時，鍵可能在那裡
             var codeBuiltOnly = unknown.Res is { Status: LookupStatus.Unknown }
-                && ctx.NoCodeBuiltSourceCanSupply(ctx.Engine.ExternalsIn(r.ScopeChain, refProject), r.Key);
+                && !ctx.DefinedNames.Contains(r.Key) && !ctx.IsNamedInCode(r.Key)      // 同 NoCodeBuiltSourceCanSupply，
+                && ctx.Engine.AllExternalsIn(r.ScopeChain, refProject, ctx.CodeBuiltSources); // 但來源那一半照鏈記住（PR #44 審查）
             if (codeBuiltOnly) result.KeysNoCodeBuiltDictionaryNames++;
 
             if (unknown.Res is { Status: LookupStatus.Unknown } && !codeBuiltOnly)
@@ -1322,8 +1406,10 @@ public sealed partial class Analyzer
 
             // 懸空的鍵絕大多數是打錯字或改名留下的 —— 講出最接近的那個名字,
             // 使用者才看得懂發生了什麼事（實測 QuillNest 的 InverseBoolToVis）。
-            var hint = NearMiss.Suggest(r.Key, ctx.DefinedNames) is { } near
-                ? $". Did you mean '{near}'?" : "";
+            // 同一個鍵只找一次（2026-12-25 資安掃描 F22：以前每一個懸空的引用都對全部定義過的名字比一輪）
+            if (!ctx.NearestDefined.TryGetValue(r.Key, out var near))
+                ctx.NearestDefined[r.Key] = near = NearMiss.Suggest(r.Key, ctx.DefinedNames);
+            var hint = near is not null ? $". Did you mean '{near}'?" : "";
 
             var finding = Make(kind, r, side0, cfg,
                 $"'{r.Key}' is not defined anywhere in this tree; {consequence}{hint}");

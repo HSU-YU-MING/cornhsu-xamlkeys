@@ -514,15 +514,50 @@ public static class Zh
     public static bool TryNote(string n, out string zh)
     {
         zh = n;
-        if (n.Length > Longest) return false;
-        foreach (var (re, text) in Notes.Value)
-            if (re.Match(n) is { Success: true } m)
-            {
-                zh = m.Result(text);
-                return true;
-            }
+        if (n.Length > Longest || TooCostly(n)) return false;
+        try
+        {
+            foreach (var (re, text) in Notes.Value)
+                if (re.Match(n) is { Success: true } m)
+                {
+                    zh = m.Result(text);
+                    return true;
+                }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // 逾時 = 翻不到，照英文印（2026-12-25 資安掃描 F15：以前這個例外沒人接，整支 CLI 當掉、退出碼不在 0–3）
+            GaveUpOnce();
+            zh = n;
+        }
         return false;
     }
+
+    /// <summary>
+    /// 這條執行緒上已經逾時幾次。到了 <see cref="MaxTimeouts"/> 就不再翻**長的**句子（照英文印）：
+    /// 片段樣式有八十幾條、各有一秒，一份報告裡每一筆都塞了會逾時的鍵名的話，逐筆各等上一分鐘也是卡住
+    /// （F15 的建議：整次執行的翻譯時間要有上限）。短句（不可能逾時的那種）照翻，所以正常的報告不受影響。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 記在執行緒上、不記在整個行程：CLI 印報告是一條執行緒從頭印到尾，效果一樣；
+    ///   而測試是好幾個類別同時跑的，整個行程共用一個計數的話，逾時那條測試會讓旁邊的中文測試開始印英文。
+    /// </remarks>
+    [ThreadStatic] private static int _timeouts;
+
+    internal const int MaxTimeouts = 3;
+
+    /// <summary>放棄之後，多長的句子就不翻。正常的訊息遠短於這個長度。</summary>
+    internal const int LongAfterGivingUp = 300;
+
+    private static void GaveUpOnce() => _timeouts++;
+
+    /// <summary>測試用：把這條執行緒的逾時次數歸零。</summary>
+    internal static void ForgetTimeouts() => _timeouts = 0;
+
+    /// <summary>測試用：這條執行緒上逾時過幾次。</summary>
+    internal static int TimeoutsSoFar => _timeouts;
+
+    private static bool TooCostly(string s) => s.Length > LongAfterGivingUp && _timeouts >= MaxTimeouts;
 
     /// <summary>
     /// 一筆 finding 的訊息。片段照順序一段一段換 —— **一段都沒換到就算翻不到**，
@@ -533,15 +568,24 @@ public static class Zh
     public static bool TryMessage(string m, out string zh)
     {
         zh = m;
-        if (m.Length > Longest) return false;
+        if (m.Length > Longest || TooCostly(m)) return false;
         var text = m;
         var hit = false;
-        foreach (var (re, piece) in Fragments.Value)
-            if (re.IsMatch(text))
-            {
-                text = re.Replace(text, piece);
-                hit = true;
-            }
+        try
+        {
+            foreach (var (re, piece) in Fragments.Value)
+                if (re.IsMatch(text))
+                {
+                    text = re.Replace(text, piece);
+                    hit = true;
+                }
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // 逾時 = 翻不到，整句照英文印 —— 不要交出換到一半的句子（同上，F15）
+            GaveUpOnce();
+            return false;
+        }
         if (!hit) return false;
         zh = text;
         return true;
@@ -576,7 +620,10 @@ public static class Zh
             //   （整段都是跳脫過的字面值 + `(.+?)`）會回報 `Success == true` 而**擷取群組是空的**
             //   —— 2026-12-10 實測，貪婪、惰性、有無 Singleline 都一樣。
             //   那個失敗不會丟例外，只會讓每個數字從中文訊息裡消失（`**有  本字典讀不到**`），
-            //   所以靠的是 `Timeout`：這裡的樣式不可能災難性回溯，逾時只是對「掃描來的字很長」留一道保險。
+            //   所以靠的是 `Timeout`。
+            // ⚠ 2026-12-25 資安掃描 F15 更正：以前這裡寫「這裡的樣式不可能災難性回溯」，**那是錯的**。
+            //   片段樣式沒有錨點、最多三個 `(.+?)`，回溯量大約是「分隔字串出現的次數」相乘再乘上長度 ——
+            //   鍵名裡塞幾百個 `'` 與幾十個分隔句就碰得到逾時。逾時由 TryNote／TryMessage 接住、當成翻不到。
             made[i] = (new Regex(pattern, options, Timeout),
                        string.Join("", zh.Split(Hole).Select((p, k) => k == 0 ? p : "${" + k + "}" + p)));
         }

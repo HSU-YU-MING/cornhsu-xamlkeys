@@ -75,6 +75,7 @@ public sealed partial class XamlScanner
 
     public void ScanFile(string file)
     {
+        _digests.Clear();
         XDocument doc;
         try
         {
@@ -88,6 +89,7 @@ public sealed partial class XamlScanner
                 DtdProcessing = DtdProcessing.Prohibit,
                 XmlResolver = null,
                 IgnoreWhitespace = false,
+                CloseInput = true,   // 交給它的是自己開的串流（見下面），讀完要關
             };
 
             // ⚠ 巢狀深度要在**載入之前**量，而且一超過就停。實測過兩種死法：
@@ -96,7 +98,9 @@ public sealed partial class XamlScanner
             //   - 80,000 層：XDocument.Load 本身就要 18 秒，而且是平方成長的
             //   真實的 XAML 不會超過幾十層，所以超過上限的檔當成「讀不了」：
             //   跳過、計入 parseErrors，照樣算進「結果可不可信」。
-            using (var probe = XmlReader.Create(file, settings))
+            // ⚠ 自己開檔、交給它串流，不要交路徑字串（2026-12-25 資安掃描 F32）：XmlReader.Create(string) 把路徑當 URI，
+            //   檔名裡的 %2F、%5C 會被解碼 —— 開到的是另一個檔，而路徑檢查查的是字面上那一個。
+            using (var probe = XmlReader.Create(File.OpenRead(file), settings))
             {
                 while (probe.Read())
                 {
@@ -108,7 +112,7 @@ public sealed partial class XamlScanner
                 }
             }
 
-            using var reader = XmlReader.Create(file, settings);
+            using var reader = XmlReader.Create(File.OpenRead(file), settings);
             doc = XDocument.Load(reader, LoadOptions.SetLineInfo);
         }
         catch (XmlException ex)
@@ -116,7 +120,7 @@ public sealed partial class XamlScanner
             _errors.Add(new ParseError(Rel(file), ex.Message));
             return;
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             _errors.Add(new ParseError(Rel(file), ex.Message));
             return;
@@ -273,7 +277,7 @@ public sealed partial class XamlScanner
         {
             _elementUses.Add((el.Name.NamespaceName, el.Name.LocalName,
                               new SourceLocation(Rel(file), LineOf(el)), chainHere));
-            _typeStack.Add((el.Name.NamespaceName, el.Name.LocalName));
+            _typeTop = TypeNode.Push(_typeTop, _typeRoots, (el.Name.NamespaceName, el.Name.LocalName));
         }
 
         try
@@ -285,14 +289,16 @@ public sealed partial class XamlScanner
             {
                 if (node is not XElement child) { ReadIgnore(ref pendingIgnore, node, file); continue; }
                 var own = TakeIgnore(ref pendingIgnore, file);
-                if (ReferenceEquals(child, FindResourcesProperty(el))) continue;
+                // ⚠ 用迴圈外算好的 resProp0，不要在這裡再找一次：每個子元素都從頭掃一次兄弟，
+                //   一個有 N 個子元素的元素就是 N² 次比對（2026-12-25 資安掃描 F16）
+                if (ReferenceEquals(child, resProp0)) continue;
 
                 WalkElement(child, file, chainHere, ignorable, suppressed ?? own);
             }
         }
         finally
         {
-            if (custom) _typeStack.RemoveAt(_typeStack.Count - 1);
+            if (custom) _typeTop = _typeTop!.Parent;
         }
     }
 
@@ -738,11 +744,38 @@ public sealed partial class XamlScanner
 
     private void RememberEnclosingTypes(KeyReference r)
     {
-        if (_typeStack.Count == 0) return;
-        var arr = _typeStack.ToArray();
-        Array.Reverse(arr);                       // 由內而外
-        _enclosingOfRef[r] = arr;
+        if (_typeTop is null) return;
+        _enclosingOfRef[r] = _typeTop;            // 節點本身就記著由內而外的整條鏈，不拷貝
     }
+
+    /// <summary>
+    /// 自訂型別元素的堆疊，做成「指向上一層」的節點，而且同一個上層底下同一個型別只建一個節點。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 2026-12-25 資安掃描 F14：以前每一個資源引用都把整個堆疊拷一份陣列留到最後（深 500 層時約 8 KB），
+    ///   一個屬性值裡可以塞成千上萬個引用 —— 輸入的 20 個字元換 8 KB 記憶體。現在每個引用只記一個節點參考。
+    ///   共用節點也讓 <see cref="ResolveElementTypes"/> 每個節點只解析一次（F5）。
+    /// </remarks>
+    private sealed class TypeNode((string Ns, string Name) type, TypeNode? parent)
+    {
+        public (string Ns, string Name) Type { get; } = type;
+        public TypeNode? Parent { get; } = parent;
+        private Dictionary<(string, string), TypeNode>? _children;
+
+        /// <summary>解析好的作用域（由內而外、不重複）；<see cref="ResolveElementTypes"/> 才填。</summary>
+        public List<int>? Scopes;
+        public bool Resolved;
+
+        public static TypeNode Push(TypeNode? top, Dictionary<(string, string), TypeNode> roots, (string Ns, string Name) type)
+        {
+            var children = top is null ? roots : top._children ??= [];
+            if (!children.TryGetValue(type, out var node)) children[type] = node = new TypeNode(type, top);
+            return node;
+        }
+    }
+
+    private TypeNode? _typeTop;
+    private readonly Dictionary<(string, string), TypeNode> _typeRoots = [];
 
     private readonly List<SourceLocation> _unresolvedSites = [];
     public IReadOnlyList<SourceLocation> UnresolvedSites => _unresolvedSites;
@@ -798,8 +831,7 @@ public sealed partial class XamlScanner
     private readonly Dictionary<string, string> _classOfFile = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _rootResourcesOfFile = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<(string Ns, string Name, SourceLocation Location, IReadOnlyList<int> Chain)> _elementUses = [];
-    private readonly List<(string Ns, string Name)> _typeStack = [];
-    private readonly Dictionary<KeyReference, (string Ns, string Name)[]> _enclosingOfRef =
+    private readonly Dictionary<KeyReference, TypeNode> _enclosingOfRef =
         new(ReferenceEqualityComparer.Instance);
 
     private readonly HashSet<string> _xamarinFormsFiles = new(StringComparer.OrdinalIgnoreCase);
@@ -832,14 +864,55 @@ public sealed partial class XamlScanner
             list.Add(file);
         }
 
+        // ⚠ 2026-12-25 資安掃描 F6：以前每一次都把網址對到的 CLR 命名空間清單整條走一遍（清單長度由被掃的 C#
+        //   寫幾個 XmlnsDefinition 決定），而它對每個自訂元素、每個（引用 × 外層元素）都要跑一次。
+        //   現在反過來：類別短名 → 它可能在的命名空間（通常只有一個），再問那個命名空間在清單的第幾個；
+        //   挑清單裡最前面的那個，跟以前「照清單順序第一個對上的」是同一個答案。每組 (命名空間, 名字) 只算一次。
+        var namespacesOfName = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var full in filesOfClass.Keys)
+        {
+            var dot = full.LastIndexOf('.');
+            var (clr, name) = dot < 0 ? ("", full) : (full[..dot], full[(dot + 1)..]);
+            if (!namespacesOfName.TryGetValue(name, out var list)) namespacesOfName[name] = list = [];
+            list.Add(clr);
+        }
+        var positionsOfUrl = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+        var classOf = new Dictionary<(string, string), string?>();
+
         string? ClassOf(string ns, string name)
         {
-            foreach (var clr in ClrNamespacesOf(ns))
+            if (classOf.TryGetValue((ns, name), out var known)) return known;
+            string? found = null;
+            if (namespacesOfName.TryGetValue(name, out var candidates))
             {
-                var full = clr.Length == 0 ? name : $"{clr}.{name}";
-                if (filesOfClass.ContainsKey(full)) return full;
+                if (!XmlnsMap.TryGetValue(ns, out var urlList) || ns.StartsWith("clr-namespace:", StringComparison.Ordinal)
+                                                               || ns.StartsWith("using:", StringComparison.Ordinal))
+                {
+                    // clr-namespace:／using: 只對到一個命名空間（或者這個網址不在對照表裡：一個都沒有）
+                    foreach (var clr in ClrNamespacesOf(ns))
+                    {
+                        var full = clr.Length == 0 ? name : $"{clr}.{name}";
+                        if (filesOfClass.ContainsKey(full)) { found = full; break; }
+                    }
+                }
+                else
+                {
+                    if (!positionsOfUrl.TryGetValue(ns, out var positions))
+                    {
+                        positions = new Dictionary<string, int>(StringComparer.Ordinal);
+                        for (var i = 0; i < urlList.Count; i++) positions.TryAdd(urlList[i], i);
+                        positionsOfUrl[ns] = positions;
+                    }
+                    var best = int.MaxValue;
+                    foreach (var clr in candidates)
+                        if (positions.TryGetValue(clr, out var at) && at < best)
+                        {
+                            best = at;
+                            found = clr.Length == 0 ? name : $"{clr}.{name}";
+                        }
+                }
             }
-            return null;
+            return classOf[(ns, name)] = found;
         }
 
         foreach (var (ns, name, loc, chain) in _elementUses)
@@ -849,15 +922,35 @@ public sealed partial class XamlScanner
                 list.Add(new ElementUse(cls, loc, chain));
             }
 
-        foreach (var (r, stack) in _enclosingOfRef)
+        // ⚠ 2026-12-25 資安掃描 F5：以前每個引用各自把整條外層元素鏈解析一次，而且同一個 x:Class 有 N 個檔時
+        //   每一層都加 N 個 id、不去重 —— 500 層 × N 個檔 × 每一個引用。現在每個節點只解析一次（節點是共用的，
+        //   見 TypeNode），id 不重複，沒有新 id 的那一層直接共用上一層的清單。
+        //   清單只拿來當查找鏈（第一個找到的贏），去掉重複的 id 不改變任何查找的答案。
+        List<int>? ScopesOf(TypeNode node)
         {
-            List<int>? ids = null;
-            foreach (var (ns, name) in stack)
-                if (ClassOf(ns, name) is { } cls)
-                    foreach (var f in filesOfClass[cls])
-                        if (_rootResourcesOfFile.TryGetValue(f, out var id)) (ids ??= []).Add(id);
-            if (ids is not null) r.EnclosingClassScopes = ids;
+            if (node.Resolved) return node.Scopes;
+            var outer = node.Parent is { } p ? ScopesOf(p) : null;   // 深度受 MaxElementDepth 限制
+            List<int>? own = null;
+            HashSet<int>? seen = null;
+            if (ClassOf(node.Type.Ns, node.Type.Name) is { } cls)
+                foreach (var f in filesOfClass[cls])
+                    if (_rootResourcesOfFile.TryGetValue(f, out var id) && (seen ??= []).Add(id))
+                        (own ??= []).Add(id);
+            if (own is not null)
+            {
+                // 同一個 id 外層也有時，留內層那一個位置（以前的清單裡它第一次出現就在這裡）
+                if (outer is not null)
+                    foreach (var id in outer)
+                        if (seen!.Add(id)) own.Add(id);
+                node.Scopes = own;
+            }
+            else node.Scopes = outer;
+            node.Resolved = true;
+            return node.Scopes;
         }
+
+        foreach (var (r, node) in _enclosingOfRef)
+            if (ScopesOf(node) is { } ids) r.EnclosingClassScopes = ids;
     }
 
     /// <summary>以元素寫法（&lt;suki:SukiTheme/&gt;）載入、而類別就在這棵樹裡的字典數。</summary>
@@ -1166,13 +1259,16 @@ public sealed partial class XamlScanner
     private void ApplyIgnoreComments(XElement container, ResourceDictionaryNode dict)
     {
         var pending = new PendingIgnore();
+        // ⚠ 依行號分組一次（第一次用到才建），不要每個被標記的元素都把整本字典的鍵掃一遍：
+        //   一本平的字典、每個項目前面都有 ignore 註解就是 N² （2026-12-25 資安掃描 F10）。
+        ILookup<int, KeyDefinition>? byLine = null;
         foreach (var node in container.Nodes())
         {
             if (node is not XElement el) { ReadIgnore(ref pending, node, dict.File); continue; }
             if (TakeIgnore(ref pending, dict.File) is { } reason)
             {
-                var line = LineOf(el);
-                foreach (var d in dict.OwnKeys.Where(d => d.Location.Line == line))
+                byLine ??= dict.OwnKeys.ToLookup(d => d.Location.Line);
+                foreach (var d in byLine[LineOf(el)])
                     d.SuppressedReason = reason;
             }
         }
@@ -1202,22 +1298,79 @@ public sealed partial class XamlScanner
     // ⚠ HasLineInfo 是方法不是屬性，不能寫成屬性模式
     private static int LineOf(XObject o) => o is IXmlLineInfo li && li.HasLineInfo() ? li.LineNumber : 0;
 
-    /// <summary>資源內容的正規化字串：拿掉 x:Key／x:Name，屬性依名稱排序，空白壓成一格。
-    /// 只用來比對「兩個定義是不是同一個東西」，不求密碼學強度。</summary>
-    private static string ContentOf(XElement el)
+    /// <summary>資源內容的指紋：拿掉最外層的 x:Key／x:Name，最外層的屬性依名稱排序，空白壓成一格。
+    /// 只用來比對「兩個定義是不是同一個東西」（<see cref="KeyDefinition.ContentHash"/> 只拿來比相等）。</summary>
+    /// <remarks>
+    /// ⚠ 2026-12-25 資安掃描 F7：以前是把整棵子樹**深拷貝**、序列化成字串、整串留到掃描結束。
+    ///   有鍵的資源裡面還有有鍵的資源時，每一層都拷一份、留一份 —— 底下 10 MB、疊 500 層就是 10 GB。
+    ///   現在留的是固定 64 個字的 SHA-256，而且每個元素的指紋只算一次（由下往上，見 <see cref="FullDigest"/>），
+    ///   整個檔的工作量跟檔案大小成正比。
+    ///   比對的規則照舊：最外層去掉鍵、屬性排序、直接的文字去頭尾空白；裡層的元素原樣（含它們的 x:Key）；
+    ///   空白壓成一格。唯一的差別是命名空間用全名比（前綴叫 local 還是 l 不再算不一樣）。
+    /// </remarks>
+    private string ContentOf(XElement el)
     {
-        var clone = new XElement(el.Name);
+        using var h = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        AppendElement(h, el, top: true);
+        return Convert.ToHexString(h.GetHashAndReset());
+    }
 
-        foreach (var a in el.Attributes()
-                            .Where(a => !a.IsNamespaceDeclaration
-                                     && !IsXamlDirective(a.Name, "Key") && !IsXamlDirective(a.Name, "Name"))
-                            .OrderBy(a => a.Name.ToString(), StringComparer.Ordinal))
-            clone.SetAttributeValue(a.Name, a.Value);
+    /// <summary>一個元素（含 x:Key、屬性照原順序）的指紋。同一個檔裡每個元素只算一次。</summary>
+    private byte[] FullDigest(XElement el)
+    {
+        if (_digests.TryGetValue(el, out var known)) return known;
+        using var h = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        AppendElement(h, el, top: false);
+        return _digests[el] = h.GetHashAndReset();
+    }
+
+    /// <summary>每個檔掃之前清掉（元素只屬於那一個檔）。</summary>
+    private readonly Dictionary<XElement, byte[]> _digests = new(ReferenceEqualityComparer.Instance);
+
+    private void AppendElement(System.Security.Cryptography.IncrementalHash h, XElement el, bool top)
+    {
+        Feed(h, 'E', el.Name.NamespaceName);
+        Feed(h, 'e', el.Name.LocalName);
+
+        var attrs = el.Attributes().Where(a => !a.IsNamespaceDeclaration
+                                            && (!top || !IsXamlDirective(a.Name, "Key") && !IsXamlDirective(a.Name, "Name")));
+        if (top) attrs = attrs.OrderBy(a => a.Name.ToString(), StringComparer.Ordinal);
+        foreach (var a in attrs)
+        {
+            Feed(h, 'A', a.Name.NamespaceName);
+            Feed(h, 'a', a.Name.LocalName);
+            Feed(h, 'v', WhitespaceRegex().Replace(a.Value, " "));
+        }
 
         foreach (var n in el.Nodes())
-            clone.Add(n is XText t ? new XText(t.Value.Trim()) : n);
+            switch (n)
+            {
+                case XElement child:
+                    h.AppendData([(byte)'C']);
+                    h.AppendData(FullDigest(child));   // 深度受 MaxElementDepth 限制
+                    break;
+                case XText t:
+                    var text = WhitespaceRegex().Replace(top ? t.Value.Trim() : t.Value, " ");
+                    if (text.Length > 0) Feed(h, 'T', text);
+                    break;
+                case XComment c:
+                    Feed(h, 'M', WhitespaceRegex().Replace(c.Value, " "));
+                    break;
+                case XProcessingInstruction pi:
+                    Feed(h, 'P', pi.Target + " " + WhitespaceRegex().Replace(pi.Data, " "));
+                    break;
+            }
+        h.AppendData([(byte)'/']);
+    }
 
-        return WhitespaceRegex().Replace(clone.ToString(SaveOptions.DisableFormatting), " ");
+    /// <summary>標籤 + 長度 + 內容，前後兩段不會黏成另一種切法。</summary>
+    private static void Feed(System.Security.Cryptography.IncrementalHash h, char tag, string s)
+    {
+        Span<byte> head = stackalloc byte[5];
+        head[0] = (byte)tag;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(head[1..], s.Length);
+        h.AppendData(head);
+        h.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(s.AsSpan()));
     }
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\s+")]

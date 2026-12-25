@@ -358,7 +358,7 @@ foreach (var (flag, path) in new (string, string?)[]
              ("--write-baseline", writeBaselinePath),
          })
 {
-    if (path is null || OutputProblem(path) is not { } problem) continue;
+    if (path is null || OutputProblem(path, root) is not { } problem) continue;
     Console.Error.WriteLine($"cannot write {(flag == "--write-baseline" ? "baseline " : "")}'{Report.OneLine(path)}' ({flag}): {problem}");
     return 2;
 }
@@ -432,7 +432,7 @@ if (jsonPath is not null) outputs.Add(("json", jsonPath, () => Report.ToJson(res
 if (sarifPath is not null) outputs.Add(("sarif", sarifPath, () => ReportSarif.ToSarif(result, version)));
 if (htmlPath is not null) outputs.Add(("html", htmlPath, () => ReportHtml.ToHtml(result, version, lang)));
 if (mdPath is not null) outputs.Add(("md", mdPath, () => ReportMarkdown.ToMarkdown(result, version, exit, lang)));
-if (!WriteAll(outputs)) return 2;
+if (!WriteAll(outputs, root)) return 2;
 
 if (writeBaselinePath is not null && exit == 3)
 {
@@ -509,13 +509,14 @@ static int DecideExit(AnalysisResult r, bool wroteBaseline)
 }
 
 /// <summary>輸出路徑寫不進去的明顯原因（資料夾不存在、路徑本身是資料夾、不是合法路徑）；沒有就是 null。</summary>
-static string? OutputProblem(string path)
+static string? OutputProblem(string path, string? root)
 {
     string full;
     try { full = Path.GetFullPath(path); }
     catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
     { return "not a valid path"; }
 
+    if (LinkProblem(full, root) is { } link) return link;
     if (Directory.Exists(full)) return "it is a folder, not a file";
     var dir = Path.GetDirectoryName(full);
     if (string.IsNullOrEmpty(dir) || Directory.Exists(dir)) return null;
@@ -528,7 +529,7 @@ static string? OutputProblem(string path)
 /// 全部寫，或一份都不寫：先把每一個目標打開（不截斷），全部拿到了才清空、寫入。
 /// 任何一個打不開就把已經拿到的放掉、把這一次新建出來的空檔刪掉，回 false（呼叫端 exit 2）。
 /// </summary>
-static bool WriteAll(List<(string Label, string Path, Func<string> Content)> outputs)
+static bool WriteAll(List<(string Label, string Path, Func<string> Content)> outputs, string? root)
 {
     var opened = new List<(FileStream Stream, string Path, bool Created, Func<string> Content)>();
     try
@@ -538,6 +539,8 @@ static bool WriteAll(List<(string Label, string Path, Func<string> Content)> out
             var existed = File.Exists(path);
             try
             {
+                // 分析跑了一陣子，那段時間裡路徑可能被換成連結：打開之前再看一次（F4，見 LinkProblem）
+                if (LinkProblem(Path.GetFullPath(path), root) is { } link) throw new IOException(link);
                 opened.Add((new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None),
                             path, !existed, content));
             }
@@ -580,10 +583,113 @@ static bool WriteAll(List<(string Label, string Path, Func<string> Content)> out
     }
 }
 
+/// <summary>
+/// 掃描根底下自動撿到的設定檔。
+/// </summary>
+/// <remarks>
+/// ⚠ 2026-12-25 資安掃描 F31（與 F43）：這個檔是被掃的 repo 放的，PR 可以把它做成連結 —— 以前 File.Exists 與
+///   ReadAllText 都跟著連結走（Windows 上指到 \\主機\分享 會送出 NTLM；解析錯誤的訊息還會帶出目標檔的片段）。
+///   現在跟合併路徑走同一道檢查（<see cref="SourceResolver.IsPlainPathUnder"/>）：是連結、或根到它之間有一段是連結，
+///   就 exit 2 並說明 —— 不是默默不用：設定檔可能在收緊門檻，默默跳過會讓結果變寬（憲法第 2 條）。
+///   用 <c>--config</c> 指名的檔照舊（那是使用者自己的決定）。
+/// </remarks>
 static string? DefaultConfigIn(string root)
 {
-    var p = Path.Combine(root, Config.DefaultFileName);
+    var fullRoot = Path.GetFullPath(root);
+    var p = Path.Combine(fullRoot, Config.DefaultFileName);
+    if (!SourceResolver.IsPlainPathUnder(fullRoot, p))
+        throw new ConfigException(
+            $"'{Config.DefaultFileName}' in the scanned folder is a symbolic link or junction (or sits under one); " +
+            "it is not read through links. Pass the file with --config if you mean to use it");
     return File.Exists(p) ? p : null;
+}
+
+/// <summary>報告不能經過連結寫出去的理由；沒有就是 null。<see cref="OutputProblem"/> 先問一次，開檔之前再問一次。</summary>
+/// <remarks>
+/// ⚠ 2026-12-25 資安掃描 F4：README 的 CI 範例把報告寫在 checkout 裡（`xamlkeys . --sarif xamlkeys.sarif`），
+///   PR 可以在那個位置放一個連結，寫進去就是寫到連結指的地方 —— 截斷別的檔、或在別處生一個新檔。
+/// - **在掃描根底下**：那些資料夾是被掃的 repo 放的，所以從根到檔的**每一段**都查（同一道 <see cref="SourceResolver.IsPlainPathUnder"/>：
+///   由外往內、讀不到屬性就拒絕、根之後不能有冒號）。只查最後一段的話，PR 把 `reports/` 換成接合點就繞過去了。
+/// - **在掃描根外面**：中間的資料夾是使用者自己指定的（macOS 的 /tmp 本身就是連結），只查最後一段，不然會誤傷。
+/// </remarks>
+static string? LinkProblem(string full, string? root)
+{
+    // ⚠ 第六輪的審查：三個路徑一開始就去掉結尾的分隔符號。`xamlkeys link/` 的掃描根留著結尾的 `\` 時，
+    //   下面「外層是不是掃描根」的比較與長度比較都對不上，根自己是連結那一道就被跳過了。
+    string? fullRoot = null;
+    if (root is not null)
+    {
+        try { fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { }
+    }
+    var cwd = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Directory.GetCurrentDirectory()));
+    var checkout = fullRoot is null ? null : OutermostCheckout(fullRoot);
+
+    // 掃描根底下、目前目錄底下（CI 的 checkout：掃 src/、報告寫在 checkout 根的 reports/）、或 checkout 底下 ——
+    // 那些資料夾都是被掃的分支放的，從**包含這個路徑的最外層那一個**開始逐段查。
+    // ⚠ 提交後的審查六輪：第一版只把掃描根當成不可信；第二版兩個都看了，但在掃描根底下就只從根開始查；
+    //   第四輪補「根自己是連結」；第五輪補 checkout 的根（往上**最外層**有 `.git` 的那一個 —— 不取最近的：
+    //   最近的那個可能是 PR 自己放的 `.git` 檔，把邊界往下拉）；第六輪：報告寫在 checkout 底下、卻不在掃描根也不在目前目錄底下
+    //   （`cd /; xamlkeys /co/src --json /co/reports/r.json`）時也要查，所以 checkout 是第三個容器，不是只用來把外層往上拉。
+    // 三者外面照舊只查最後一段（不知道是誰放的，例如 macOS 的 /tmp）。
+    string? outer = null;
+    foreach (var c in new[] { fullRoot, cwd, checkout })
+        if (c is not null && SourceResolver.IsUnder(c, full) && (outer is null || c.Length < outer.Length))
+            outer = c;
+
+    if (outer is not null)
+    {
+        // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡、也找不到 `.git`），逐段查是從根「之後」開始的，
+        //   根自己（PR 可以把它換成接合點）沒人查。根的上層照舊不查。
+        if (string.Equals(outer, fullRoot, PathComparison()) && IsLinkItself(fullRoot!))
+            return "the scanned folder is itself a symbolic link or junction (reports are not written through links; write the report outside it)";
+        var where = string.Equals(outer, fullRoot, PathComparison()) ? "it is inside the scanned folder"
+                  : string.Equals(outer, cwd, PathComparison()) ? "it is inside the working directory"
+                  : "it is inside the checkout";
+        return SourceResolver.IsPlainPathUnder(outer, full)
+            ? null
+            : where + " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
+    }
+
+    return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
+}
+
+/// <summary>路徑比較跟著檔案系統走（同 SourceResolver）：Windows／macOS 不分大小寫，其他分。</summary>
+static StringComparison PathComparison() =>
+    OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+/// <summary>這一段自己是不是連結（符號連結或目錄接合點）—— 只讀它自己的連結資料，不跟過去。讀不到就當成不是（交給開檔去報錯）。</summary>
+/// <remarks>
+/// ⚠ 看 <c>LinkTarget</c>，不看 ReparsePoint 屬性：OneDrive「需要時下載」的檔也帶那個屬性，但它不是指到別處的連結 ——
+///   用屬性判的話，報告寫在 OneDrive 資料夾裡的人每一次都會被擋。
+/// </remarks>
+static bool IsLinkItself(string full)
+{
+    try
+    {
+        return new FileInfo(full).LinkTarget is not null || new DirectoryInfo(full).LinkTarget is not null;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        return false;
+    }
+}
+
+/// <summary>掃描根（含）往上**最外層**有 <c>.git</c>（資料夾或檔）的那一個；沒有就是 null。</summary>
+/// <remarks>只問路徑上的每一層有沒有那個名字，不往下讀、不跟連結以外的東西走；讀不到的那一層當成沒有。</remarks>
+static string? OutermostCheckout(string fullRoot)
+{
+    string? found = null;
+    try
+    {
+        for (var dir = new DirectoryInfo(fullRoot); dir is not null; dir = dir.Parent)
+        {
+            var git = Path.Combine(dir.FullName, ".git");
+            if (Directory.Exists(git) || File.Exists(git)) found = Path.TrimEndingDirectorySeparator(dir.FullName);
+        }
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException) { }
+    return found;
 }
 
 /// <summary>旗標的值：必填，且不得以 - 開頭 —— 否則 `--json --msbuild` 會把下一個旗標吃成路徑。</summary>
