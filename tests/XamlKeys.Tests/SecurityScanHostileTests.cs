@@ -31,6 +31,10 @@ public class SecurityScanHostileTests : IDisposable
     private const string Ns = "xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\" " +
                               "xmlns:x=\"http://schemas.microsoft.com/winfx/2006/xaml\"";
 
+    /// <summary>一本定義了鍵、也用到它的畫面：結果可信（不是 exit 3），報告照寫。</summary>
+    private const string Healthy = "<Window " + Ns + "><Window.Resources><SolidColorBrush x:Key=\"Accent\" Color=\"Red\" /></Window.Resources>" +
+                                   "<Border Background=\"{StaticResource Accent}\" /></Window>";
+
     private const string WinExe = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>WinExe</OutputType></PropertyGroup></Project>";
 
     private string Put(string rel, string content)
@@ -225,6 +229,81 @@ public class SecurityScanHostileTests : IDisposable
 
         Assert.Equal(2, exit);
         Assert.False(File.Exists(target));
+    }
+
+    [Fact]
+    public void F4_a_folder_under_the_scan_root_that_is_a_link_is_refused_and_nothing_lands_behind_it()
+    {
+        // 自動安全審查（PR #44）：只查最後一段的話，PR 把 checkout 裡的 reports/ 換成接合點，
+        // `--sarif reports/x.sarif` 就寫到接合點指的地方。目錄接合點在 Windows 上不需要權限，所以本機也跑得到。
+        Put("Main.xaml", $"<Window {Ns} />");
+        Put("App.csproj", WinExe);
+        if (!TryDirLink(Path.Combine(_dir.FullName, "reports"), _outside.FullName)) return;
+        var output = Path.Combine(_dir.FullName, "reports", "xamlkeys.sarif");
+
+        var (exit, _, err) = Cli(_dir.FullName, "--sarif", output);
+
+        Assert.Equal(2, exit);
+        Assert.Contains("symbolic link or junction", err);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_outside.FullName));
+    }
+
+    [Fact]
+    public void F4_a_linked_folder_outside_the_scan_root_is_still_written_through()
+    {
+        // 根外面的資料夾是使用者自己指定的（macOS 的 /tmp 本身就是連結）：只查最後一段，照寫。
+        Put("Main.xaml", Healthy);
+        Put("App.csproj", WinExe);
+        var linkedFolder = Path.Combine(_outside.FullName, "via-link");
+        var real = Directory.CreateDirectory(Path.Combine(_outside.FullName, "real"));
+        if (!TryDirLink(linkedFolder, real.FullName)) return;
+        try
+        {
+            var (exit, _, err) = Cli(_dir.FullName, "--json", Path.Combine(linkedFolder, "r.json"));
+
+            Assert.Equal(0, exit);
+            Assert.True(File.Exists(Path.Combine(real.FullName, "r.json")), err);
+        }
+        finally { Directory.Delete(linkedFolder); }   // 拿掉連結本身，不碰它指到的地方
+    }
+
+    [Fact]
+    public void F4_a_plain_folder_under_the_scan_root_is_still_written()
+    {
+        Put("Main.xaml", Healthy);
+        Put("App.csproj", WinExe);
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, "reports"));
+        var output = Path.Combine(_dir.FullName, "reports", "r.json");
+
+        var (exit, _, err) = Cli(_dir.FullName, "--json", output);
+
+        Assert.Equal(0, exit);
+        Assert.True(File.Exists(output), err);
+    }
+
+    [Fact]
+    public void The_link_gate_asks_from_the_outside_in()
+    {
+        // 自動安全審查（XamlContrast 那一輪）：先問最深那一段的話，作業系統解析那條路徑時已經穿過上面那個連結了
+        //（指到 \\主機\分享 就是一次 SMB 連線）。所以要先問上層，上層是連結就不再往下問。
+        var root = Path.Combine(_dir.FullName, "r");
+        var asked = new List<string>();
+        var link = Path.Combine(root, "a", "b");
+        var ok = SourceResolver.IsPlainPathUnder(root, Path.Combine(root, "a", "b", "c", "x.sarif"),
+            p => { asked.Add(p); return string.Equals(p, link, StringComparison.OrdinalIgnoreCase); });
+
+        Assert.False(ok);
+        Assert.Equal([Path.Combine(root, "a"), link], asked);
+    }
+
+    [Fact]
+    public void The_link_gate_refuses_a_segment_whose_attributes_cannot_be_read()
+    {
+        // 讀不出屬性（這裡用 NUL 讓它丟例外）要當成「是連結」—— 拒絕，不是放行
+        Assert.True(SourceResolver.DefaultIsLink(Path.Combine(_dir.FullName, "a\0b")));
+        // 不存在不是讀不到：後面每一段也都不存在，作業系統不會穿過任何東西
+        Assert.False(SourceResolver.DefaultIsLink(Path.Combine(_dir.FullName, "no-such-folder", "x.json")));
+        Assert.False(SourceResolver.DefaultIsLink(_dir.FullName));
     }
 
     // ── F8：專案檔裡的 NUL ──────────────────────────────────────────────────

@@ -316,6 +316,55 @@ public class SecurityScanGrowthTests : IDisposable
     }
 
     [Fact]
+    public void F27_review_long_affixes_do_not_cost_a_node_per_character()
+    {
+        // PR #44 的自動安全審查：組字的開頭／結尾長度沒有上限，一個字一個節點的話，n 條長 n 的開頭就是 n² 個節點。
+        // 量的是「建索引」這一段在這條執行緒上配置的位元組（字串事先建好，不算在裡面）：n² 對 n。
+        var g = Growth.Allocations(n =>
+        {
+            var affixes = Enumerable.Range(0, n).Select(i => $"P{i:D6}" + new string('x', n)).ToArray();
+            return () =>
+            {
+                var forward = new AffixTrie<string>();
+                var backward = new AffixTrie<string>(fromEnd: true);
+                foreach (var a in affixes) { forward.GetOrAdd(a, () => a); backward.GetOrAdd(a, () => a); }
+            };
+        }, small: 200);
+        Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
+    }
+
+    [Fact]
+    public void F27_review_the_compressed_trie_matches_plain_StartsWith_and_EndsWith()
+    {
+        // 壓縮過的樹（邊在中間切開、同一個開頭加兩次、空字串、彼此是對方開頭的）跟逐條 StartsWith／EndsWith 的答案要一樣，順序也一樣（由短到長）。
+        var rng = new Random(20261225);
+        string Word(int max) => new(Enumerable.Range(0, rng.Next(max + 1)).Select(_ => "abc"[rng.Next(3)]).ToArray());
+        for (var round = 0; round < 300; round++)
+        {
+            var fromEnd = rng.Next(2) == 0;
+            var trie = new AffixTrie<string>(fromEnd);
+            var affixes = new HashSet<string>();
+            for (var k = rng.Next(12); k > 0; k--)
+            {
+                var a = Word(7);
+                affixes.Add(a);
+                Assert.Equal(a, trie.GetOrAdd(a, () => a));
+                Assert.Equal(a, trie.GetOrAdd(a, () => "second"));   // 再加一次拿到同一個值
+            }
+            Assert.Equal(affixes.Count == 0, trie.IsEmpty);
+            for (var q = 0; q < 40; q++)
+            {
+                var key = Word(9);
+                var max = rng.Next(3) == 0 ? rng.Next(10) : int.MaxValue;
+                var expected = affixes
+                    .Where(a => a.Length <= Math.Min(key.Length, max) && (fromEnd ? key.EndsWith(a, StringComparison.Ordinal) : key.StartsWith(a, StringComparison.Ordinal)))
+                    .OrderBy(a => a.Length).Select(a => (a.Length, a)).ToList();
+                Assert.Equal(expected, trie.Matches(key, max).ToList());
+            }
+        }
+    }
+
+    [Fact]
     public void F27_definitions_are_not_checked_against_every_composed_pattern()
     {
         // n 個鍵、n 條組字樣式（開頭都對不上）。修正前每個鍵把全部樣式掃一遍。
@@ -357,40 +406,147 @@ public class SecurityScanGrowthTests : IDisposable
         Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
     }
 
-    [Fact]
-    public void F34_a_long_merge_chain_does_not_keep_a_flattened_copy_for_every_dictionary_on_it()
+    [Theory]
+    [InlineData("missing")]      // 整棵樹都沒有
+    [InlineData("elsewhere")]    // 定義在一本沒有人合併的字典（out-of-scope）
+    [InlineData("found")]        // 在合併進來的某一本裡，每個引用問的鍵都不一樣
+    public void F34_review_misses_do_not_walk_every_merged_dictionary_again(string kind)
     {
-        // 一條 n 本的合併鏈（每本 20 個鍵），每一本都被問一次。修正前替每一本攤平它合併進來的全部鍵、一直留著：
-        // 量的是查完之後**還留著**的記憶體（引擎還活著），n² 對 n。
-        // ⚠ 查找本身沿著鏈走，時間是「引用數 × 鏈長」—— 那是每一次失敗的查找都得看過整條鏈，不是這條測試要守的。
-        var g = Retained(small: 100);
+        // PR #44 的自動安全審查：拿掉攤平的快取之後，每一次查找都沿合併圖走。App 合併 n 本字典（每本 20 個鍵）、
+        // 外加一本讀不到的，n 個引用 —— 引用數跟字典數一起放大。每個引用都走過 n 本就是 n²。
+        var g = Growth.Of(n =>
+        {
+            var dicts = MergedIntoApp(n);
+            return () =>
+            {
+                var engine = new ScopeEngine(dicts);
+                for (var i = 0; i < n; i++)
+                {
+                    var key = kind switch { "missing" => $"Missing{i}", "elsewhere" => $"Elsewhere{i}", _ => $"K{i + 1}_0" };
+                    var r = engine.Lookup(key, [], ThemeSide.Neutral);
+                    if ((r.Status == LookupStatus.Found) != (kind == "found")) throw new InvalidOperationException($"{key}: {r.Status}");
+                }
+            };
+        }, small: 400);
         Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
+    }
 
-        static double Retained(int small)
+    /// <summary>Application 作用域（Id 0）合併 n 本字典（Id 1..n，各 20 個鍵）＋ 一本讀不到的；另有一本沒人合併的（Id n+1）。</summary>
+    private static List<ResourceDictionaryNode> MergedIntoApp(int n)
+    {
+        static SourceLocation At(string f, int line) => new(f, line);
+        var app = new ResourceDictionaryNode { Id = 0, File = "App.xaml", Location = At("App.xaml", 1), IsApplicationScope = true };
+        var dicts = new List<ResourceDictionaryNode> { app };
+        app.Merged.Add(new MergedReference { RawSource = "Unreadable.xaml", Location = At("App.xaml", 1) });
+        for (var i = 1; i <= n; i++)
         {
-            var a = Once(small);
-            var b = Once(small * 4);
-            return Math.Log(b / a) / Math.Log(4);
+            var d = new ResourceDictionaryNode { Id = i, File = $"d{i}.xaml", Location = At($"d{i}.xaml", 1), IsStandaloneFile = true };
+            for (var k = 0; k < 20; k++)
+                d.OwnKeys.Add(new KeyDefinition { Key = $"K{i}_{k}", Location = At(d.File, k + 1), DictionaryId = i });
+            app.Merged.Add(new MergedReference { RawSource = d.File, Location = At("App.xaml", i + 1), ResolvedDictionaryId = i });
+            dicts.Add(d);
         }
+        var lone = new ResourceDictionaryNode { Id = n + 1, File = "Lone.xaml", Location = At("Lone.xaml", 1), IsStandaloneFile = true };
+        for (var i = 0; i < n; i++)
+            lone.OwnKeys.Add(new KeyDefinition { Key = $"Elsewhere{i}", Location = At("Lone.xaml", i + 1), DictionaryId = n + 1 });
+        dicts.Add(lone);
+        return dicts;
+    }
 
-        static double Once(int n)
+    [Fact]
+    public void F34_review_the_whole_audit_stays_linear_when_references_and_merged_dictionaries_grow_together()
+    {
+        // 同一件事走整條流程：App.xaml 合併 n 個字典檔＋一本讀不到的，畫面上 n 個找得到、40n 個找不到的 StaticResource。
+        // 找不到又有讀不到的合併 → Unknown → 規則 108 還要問「作用域裡每一個讀不到的合併」，那一題以前也是每個引用走一次。
+        var g = Growth.Of(n => AnalyzeTree(n, d =>
         {
+            Put(d, "App.xaml", $"<Application {Ns}><Application.Resources><ResourceDictionary><ResourceDictionary.MergedDictionaries>" +
+                               "<ResourceDictionary Source=\"Unreadable/Missing.xaml\" />" +
+                               Repeat(n, i => $"<ResourceDictionary Source=\"Themes/D{i}.xaml\" />") +
+                               "</ResourceDictionary.MergedDictionaries></ResourceDictionary></Application.Resources></Application>");
+            for (var i = 0; i < n; i++)
+                Put(d, $"Themes/D{i}.xaml", $"<ResourceDictionary {Ns}><SolidColorBrush x:Key=\"Brush{i}\" Color=\"Red\" /></ResourceDictionary>");
+            Put(d, "Main.xaml", $"<Window {Ns}><StackPanel>{Repeat(n, i => $"<Border Tag=\"{{StaticResource Brush{i}}}\" />")}" +
+                                $"{Repeat(40 * n, i => $"<Border Background=\"{{StaticResource Missing{i}}}\" />")}</StackPanel></Window>");
+        }), small: 200);
+        Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
+    }
+
+    [Fact]
+    public void F34_review_the_shortcuts_give_the_same_answer_as_walking_the_merge_graph()
+    {
+        // 捷徑（整棵樹沒有、往上找誰合併它、記住答案）跟沿合併圖走的答案要一模一樣。
+        // 隨機的圖：有環、有同一本被合併兩次、有讀不到的合併、同一個鍵定義在好幾本、兩個主題側、兩種方言。
+        // 對照組是同一組字典的 ExternalsIn ＋ 沒有任何捷徑的走圖（下面的 Reference），逐一比對。
+        var rng = new Random(20261225);
+        for (var round = 0; round < 200; round++)
+        {
+            var n = rng.Next(2, 14);
             var dicts = new List<ResourceDictionaryNode>();
             for (var i = 0; i < n; i++)
             {
-                var d = new ResourceDictionaryNode { Id = i, File = $"d{i}.xaml", Location = new SourceLocation($"d{i}.xaml", 1), IsStandaloneFile = true };
-                for (var k = 0; k < 20; k++)
-                    d.OwnKeys.Add(new KeyDefinition { Key = $"K{i}_{k}", Location = new SourceLocation($"d{i}.xaml", k + 1), DictionaryId = i });
-                if (i > 0)
-                    dicts[^1].Merged.Add(new MergedReference { RawSource = d.File, Location = new SourceLocation($"d{i - 1}.xaml", 1), ResolvedDictionaryId = i });
+                var d = new ResourceDictionaryNode
+                {
+                    Id = i,
+                    File = $"d{i}.xaml",
+                    Location = new SourceLocation($"d{i}.xaml", 1),
+                    IsApplicationScope = rng.Next(5) == 0,
+                    Dialect = rng.Next(2) == 0 ? XamlDialect.Wpf : XamlDialect.WinUi,
+                    Side = (ThemeSide)rng.Next(3),
+                };
+                for (var k = rng.Next(4); k > 0; k--)
+                    d.OwnKeys.Add(new KeyDefinition { Key = $"K{rng.Next(6)}", Location = new SourceLocation(d.File, k), DictionaryId = i });
                 dicts.Add(d);
             }
-            var engine = new ScopeEngine(dicts);
-            var before = GC.GetTotalMemory(forceFullCollection: true);
-            for (var i = 0; i < n; i++) engine.Lookup($"Missing{i}", [i], ThemeSide.Neutral);
-            var after = GC.GetTotalMemory(forceFullCollection: true);
-            GC.KeepAlive(engine);
-            return Math.Max(1, after - before);
+            foreach (var d in dicts)
+                for (var m = rng.Next(4); m > 0; m--)
+                    d.Merged.Add(rng.Next(6) == 0
+                        ? new MergedReference { RawSource = $"x{rng.Next(3)}.xaml", Location = d.Location }
+                        : new MergedReference { RawSource = "y.xaml", Location = d.Location, ResolvedDictionaryId = rng.Next(n + 1) });   // n：不在這組裡
+
+            var engine = new ScopeEngine(dicts, sides: [ThemeSide.Neutral, ThemeSide.Light, ThemeSide.Dark]);
+            for (var q = 0; q < 30; q++)
+            {
+                var chain = Enumerable.Range(0, rng.Next(4)).Select(_ => rng.Next(n + 1)).ToArray();
+                var key = $"K{rng.Next(7)}";
+                var side = (ThemeSide)rng.Next(3);
+                var expected = Reference(dicts, key, chain, side);
+                Assert.Equal(expected, engine.Lookup(key, chain, side));
+                Assert.Equal(expected, engine.Lookup(key, chain, side));   // 第二次走記住的答案
+            }
+        }
+
+        // 走圖的定義本身（跟修正前一樣：鏈 → App 作用域，每個作用域先序走，走過的不再走，第一個看得到的定義贏）
+        static LookupResult Reference(List<ResourceDictionaryNode> dicts, string key, int[] chain, ThemeSide side)
+        {
+            var byId = dicts.ToDictionary(d => d.Id);
+            var scopes = chain.Concat(dicts.Where(d => d.IsApplicationScope && !chain.Contains(d.Id)).Select(d => d.Id));
+            var visited = new HashSet<int>();
+            string? firstExternal = null;
+            foreach (var s in scopes)
+            {
+                string? scopeExternal = null;
+                var found = Visit(s);
+                if (found is not null) return new LookupResult(LookupStatus.Found, found);
+                firstExternal ??= scopeExternal;
+
+                KeyDefinition? Visit(int id)
+                {
+                    if (!visited.Add(id) || !byId.TryGetValue(id, out var d)) return null;
+                    foreach (var def in d.OwnKeys)
+                        if (def.Key == key && (side == ThemeSide.Neutral || byId[def.DictionaryId].Side is ThemeSide.Neutral || byId[def.DictionaryId].Side == side))
+                            return def;
+                    foreach (var m in d.Dialect == XamlDialect.Wpf ? Enumerable.Reverse(d.Merged) : d.Merged)
+                    {
+                        if (m.ResolvedDictionaryId is not { } child) { scopeExternal ??= m.RawSource; continue; }
+                        if (Visit(child) is { } hit) return hit;
+                    }
+                    return null;
+                }
+            }
+            return firstExternal is not null
+                ? new LookupResult(LookupStatus.Unknown, ExternalSource: firstExternal)
+                : new LookupResult(LookupStatus.NotFound);
         }
     }
 

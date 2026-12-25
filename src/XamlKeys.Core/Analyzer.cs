@@ -1271,7 +1271,8 @@ public sealed partial class Analyzer
             //   兩個樣式還在用 {StaticResource ChannelItemTemplate} —— 舊版因為 App 合併了 <common:Theme/> 報成 external。
             // ⚠ 要看作用域裡**所有**讀不到的合併，不是查找回報的那一個：同時合併了函式庫的字典時，鍵可能在那裡
             var codeBuiltOnly = unknown.Res is { Status: LookupStatus.Unknown }
-                && ctx.NoCodeBuiltSourceCanSupply(ctx.Engine.ExternalsIn(r.ScopeChain, refProject), r.Key);
+                && !ctx.DefinedNames.Contains(r.Key) && !ctx.IsNamedInCode(r.Key)      // 同 NoCodeBuiltSourceCanSupply，
+                && ctx.Engine.AllExternalsIn(r.ScopeChain, refProject, ctx.CodeBuiltSources); // 但來源那一半照鏈記住（PR #44 審查）
             if (codeBuiltOnly) result.KeysNoCodeBuiltDictionaryNames++;
 
             if (unknown.Res is { Status: LookupStatus.Unknown } && !codeBuiltOnly)

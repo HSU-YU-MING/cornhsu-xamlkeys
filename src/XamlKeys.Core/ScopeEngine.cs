@@ -70,10 +70,127 @@ public sealed class ScopeEngine
     /// </remarks>
     public LookupResult Lookup(string key, IReadOnlyList<int> chain, ThemeSide side, string? projectDir = null)
     {
+        var scopes = EffectiveChain(chain, projectDir).ToList();
+        var chainId = IdentityOf(scopes);
+        if (_results.TryGetValue((chainId, key, side), out var memo)) return memo;
+        return _results[(chainId, key, side)] = Resolve(key, scopes, chainId, side);
+    }
+
+    // ⚠ 2026-12-25 PR #44 的自動安全審查：拿掉攤平的快取之後（F34），每一次「查不到」都沿合併圖走完整張 ——
+    //   一個合併了 D 本字典的 App，R 個找不到的引用就是 R × D。現在走圖只剩最後一種情形，其他都不走：
+    //   1. 同一條（有效的）鏈、同一個鍵、同一側問過了 → 直接拿上次的答案（_results）。
+    //   2. 整棵樹沒有任何一本字典有這個鍵（這一側看得到的）→ 一定找不到；答案只看鏈上第一個讀不到的合併，那一條鏈只算一次（_firstExternal）。
+    //   3. 有，就從那幾本往**上**找「誰合併了它」（_parents），看鏈上第一個走得到它們的作用域是哪一個：
+    //      - 一個都走不到 → 同 2（定義在別處、不在這個作用域 —— 也就是 out-of-scope）。
+    //      - 第一個走得到的作用域只走得到其中**一本** → 就是那一本自己的第一個定義（只有一本，先後順序不影響答案）。
+    //      - 走得到兩本以上 → 先後要看合併順序，照原本的方法走圖（WalkLookup）。
+    //   為什麼跟走圖同一個答案：走圖時「已經走過」整次查找共用，而前面的作用域走過的那些（連同它們合併的）都沒有這個鍵，
+    //   所以第一個走得到任何一本候選字典的作用域，就是走圖時命中的那一個作用域。
+    //   記憶體：_results 一個引用最多一筆；鏈的身分用（上一段的身分, 字典）攤成一棵樹，共用尾巴，總數不超過字典數 × 方言那幾個 App。
+    private readonly Dictionary<(int Chain, string Key, ThemeSide Side), LookupResult> _results = [];
+    private readonly Dictionary<(int Prev, int Dict), int> _chainIds = [];
+    private readonly Dictionary<int, string?> _firstExternal = [];
+    private Dictionary<string, List<ResourceDictionaryNode>>? _definedIn;
+    private Dictionary<int, List<int>>? _parents;
+
+    /// <summary>有效鏈的身分：同一串字典 → 同一個整數。由尾巴往前疊，共用尾巴的鏈共用節點。</summary>
+    private int IdentityOf(List<int> scopes)
+    {
+        var id = 0;
+        for (var i = scopes.Count - 1; i >= 0; i--)
+        {
+            if (!_chainIds.TryGetValue((id, scopes[i]), out var next))
+                _chainIds[(id, scopes[i])] = next = _chainIds.Count + 1;
+            id = next;
+        }
+        return id;
+    }
+
+    private LookupResult Resolve(string key, List<int> scopes, int chainId, ThemeSide side)
+    {
+        _definedIn ??= BuildDefinedIn();
+        var position = new Dictionary<int, int>();
+        for (var i = 0; i < scopes.Count; i++) position.TryAdd(scopes[i], i);
+
+        var best = int.MaxValue;
+        ResourceDictionaryNode? winner = null;
+        var tied = false;
+        if (_definedIn.TryGetValue(key, out var holders))
+            foreach (var node in holders)
+            {
+                if (!OwnKeysOf(node)[key].Any(def => SideMatches(def, side))) continue;
+                var at = FirstScopeReaching(node.Id, position);
+                if (at < best) { best = at; winner = node; tied = false; }
+                else if (at == best && at != int.MaxValue) tied = true;
+                if (best == 0 && tied) break;   // 不會更前面了，反正要走圖
+            }
+
+        if (winner is null) return Missing(scopes, chainId);
+        if (tied) return WalkLookup(key, scopes, side);
+        return new LookupResult(LookupStatus.Found, OwnKeysOf(winner)[key].First(def => SideMatches(def, side)));
+    }
+
+    /// <summary>鏈上第一個（位置最小的）走得到 <paramref name="dictId"/> 的作用域；都走不到是 int.MaxValue。往上沿「誰合併我」找。</summary>
+    /// <remarks>刻意不記：記的話一筆查找要留「候選字典數」筆，一個鍵定義在 N 本、從 R 條不同的鏈查，就是 R × N 筆留著不放。</remarks>
+    private int FirstScopeReaching(int dictId, Dictionary<int, int> position)
+    {
+        _parents ??= BuildParents();
+        var best = int.MaxValue;
+        var seen = new HashSet<int> { dictId };
+        var queue = new Queue<int>();
+        queue.Enqueue(dictId);
+        while (queue.Count > 0 && best > 0)
+        {
+            var id = queue.Dequeue();
+            if (position.TryGetValue(id, out var at) && at < best) best = at;
+            if (_parents.TryGetValue(id, out var ps))
+                foreach (var p in ps) if (seen.Add(p)) queue.Enqueue(p);
+        }
+        return best;
+    }
+
+    private LookupResult Missing(List<int> scopes, int chainId)
+    {
+        if (!_firstExternal.TryGetValue(chainId, out var external))
+            _firstExternal[chainId] = external = ExternalsAlong(scopes).FirstOrDefault();
+        return external is not null
+            ? new LookupResult(LookupStatus.Unknown, ExternalSource: external)
+            : new LookupResult(LookupStatus.NotFound);
+    }
+
+    private Dictionary<string, List<ResourceDictionaryNode>> BuildDefinedIn()
+    {
+        var byKey = new Dictionary<string, List<ResourceDictionaryNode>>(StringComparer.Ordinal);
+        foreach (var d in _byId.Values)
+            foreach (var key in OwnKeysOf(d).Keys)
+            {
+                if (!byKey.TryGetValue(key, out var list)) byKey[key] = list = [];
+                list.Add(d);
+            }
+        return byKey;
+    }
+
+    /// <summary>子 → 合併它的那些。只收走圖時真的會走進去的邊（兩端都在這組字典裡）。</summary>
+    private Dictionary<int, List<int>> BuildParents()
+    {
+        var parents = new Dictionary<int, List<int>>();
+        foreach (var d in _byId.Values)
+            foreach (var m in d.Merged)
+                if (m.ResolvedDictionaryId is { } child && _byId.ContainsKey(child))
+                {
+                    if (!parents.TryGetValue(child, out var list)) parents[child] = list = [];
+                    list.Add(d.Id);
+                }
+        return parents;
+    }
+
+    /// <summary>沿合併圖走的查找 —— 鏈上第一個走得到的作用域同時走得到兩本以上有這個鍵的字典時才用（先後要看合併順序）。</summary>
+    private LookupResult WalkLookup(string key, List<int> scopes, ThemeSide side)
+    {
         string? firstExternal = null;
         var visited = new HashSet<int>();
 
-        foreach (var id in EffectiveChain(chain, projectDir))
+        foreach (var id in scopes)
         {
             string? scopeExternal = null;
             foreach (var d in Walk(id, visited))
@@ -98,10 +215,38 @@ public sealed class ScopeEngine
     }
 
     /// <summary>規則 108：整條查找鏈上所有讀不到的合併（Lookup 只回報第一個）。同一本字典只走一次（呼叫端只拿它當集合用）。</summary>
-    public IEnumerable<string> ExternalsIn(IReadOnlyList<int> chain, string? projectDir = null)
+    public IEnumerable<string> ExternalsIn(IReadOnlyList<int> chain, string? projectDir = null) =>
+        ExternalsAlong(EffectiveChain(chain, projectDir));
+
+    /// <summary>
+    /// 鏈上每一個讀不到的合併都在 <paramref name="allowed"/> 裡嗎（規則 108 問的就是這個）？同一條有效鏈只走一次。
+    /// </summary>
+    /// <remarks>
+    /// 同一個理由（PR #44 的自動安全審查）：這一題是在「查不到」的那條路上問的，每個引用問一次就又是 R × D。
+    /// 答案只跟鏈有關、跟鍵無關，所以照鏈的身分記住；<paramref name="allowed"/> 換了一份或長度變了就整批重算。
+    /// </remarks>
+    public bool AllExternalsIn(IReadOnlyList<int> chain, string? projectDir, IReadOnlySet<string> allowed)
+    {
+        if (!ReferenceEquals(allowed, _allowedFor) || allowed.Count != _allowedCount)
+        {
+            _allExternalsAllowed.Clear();
+            _allowedFor = allowed;
+            _allowedCount = allowed.Count;
+        }
+        var scopes = EffectiveChain(chain, projectDir).ToList();
+        var chainId = IdentityOf(scopes);
+        if (_allExternalsAllowed.TryGetValue(chainId, out var memo)) return memo;
+        return _allExternalsAllowed[chainId] = ExternalsAlong(scopes).All(allowed.Contains);
+    }
+
+    private readonly Dictionary<int, bool> _allExternalsAllowed = [];
+    private IReadOnlySet<string>? _allowedFor;
+    private int _allowedCount = -1;
+
+    private IEnumerable<string> ExternalsAlong(IEnumerable<int> scopes)
     {
         var visited = new HashSet<int>();
-        foreach (var id in EffectiveChain(chain, projectDir))
+        foreach (var id in scopes)
             foreach (var d in Walk(id, visited))
                 if (d.Node is null) yield return d.External!;
     }

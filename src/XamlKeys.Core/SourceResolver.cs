@@ -151,7 +151,19 @@ public sealed partial class SourceResolver
         return true;
     }
 
-    private static bool DefaultIsLink(string path)
+    /// <summary>字串上 <paramref name="full"/> 在 <paramref name="root"/> 底下嗎（比較方式跟著檔案系統）。不碰磁碟。</summary>
+    internal static bool IsUnder(string root, string full)
+    {
+        root = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return full.StartsWith(root + Path.DirectorySeparatorChar, PathComparison);
+    }
+
+    /// <remarks>
+    /// ⚠ 呼叫端（<see cref="IsPlainPathUnder"/>）是**由外往內**一段一段問的：先問上層、最後才問檔案本身。
+    ///   反過來先問最深那一段的話，作業系統解析那條路徑時已經穿過上面那個（可能指到 \\主機\分享 的）連結了。
+    ///   不存在算「不是連結」（後面每一段也都不存在）；存在但讀不出屬性的，當成是連結（拒絕）。
+    /// </remarks>
+    internal static bool DefaultIsLink(string path)
     {
         try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }

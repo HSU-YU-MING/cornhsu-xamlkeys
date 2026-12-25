@@ -358,7 +358,7 @@ foreach (var (flag, path) in new (string, string?)[]
              ("--write-baseline", writeBaselinePath),
          })
 {
-    if (path is null || OutputProblem(path) is not { } problem) continue;
+    if (path is null || OutputProblem(path, root) is not { } problem) continue;
     Console.Error.WriteLine($"cannot write {(flag == "--write-baseline" ? "baseline " : "")}'{Report.OneLine(path)}' ({flag}): {problem}");
     return 2;
 }
@@ -432,7 +432,7 @@ if (jsonPath is not null) outputs.Add(("json", jsonPath, () => Report.ToJson(res
 if (sarifPath is not null) outputs.Add(("sarif", sarifPath, () => ReportSarif.ToSarif(result, version)));
 if (htmlPath is not null) outputs.Add(("html", htmlPath, () => ReportHtml.ToHtml(result, version, lang)));
 if (mdPath is not null) outputs.Add(("md", mdPath, () => ReportMarkdown.ToMarkdown(result, version, exit, lang)));
-if (!WriteAll(outputs)) return 2;
+if (!WriteAll(outputs, root)) return 2;
 
 if (writeBaselinePath is not null && exit == 3)
 {
@@ -509,18 +509,14 @@ static int DecideExit(AnalysisResult r, bool wroteBaseline)
 }
 
 /// <summary>輸出路徑寫不進去的明顯原因（資料夾不存在、路徑本身是資料夾、不是合法路徑）；沒有就是 null。</summary>
-static string? OutputProblem(string path)
+static string? OutputProblem(string path, string? root)
 {
     string full;
     try { full = Path.GetFullPath(path); }
     catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
     { return "not a valid path"; }
 
-    // ⚠ 最後一段是連結就不寫（2026-12-25 資安掃描 F4）：README 的 CI 範例把報告寫在 checkout 裡
-    //   （`xamlkeys . --sarif xamlkeys.sarif`），PR 可以在那個位置放一個連結，寫進去就是寫到連結指的地方
-    //   —— 截斷別的檔、或在別處生一個新檔。掃描端讀檔時一律不跟連結（SourceResolver），寫檔守同一條。
-    //   只看最後一段：路徑中間的資料夾是使用者自己指定的（macOS 的 /tmp 本身就是連結），擋了會誤傷。
-    if (IsLinkItself(full)) return "it is a symbolic link or junction (reports are not written through links)";
+    if (LinkProblem(full, root) is { } link) return link;
     if (Directory.Exists(full)) return "it is a folder, not a file";
     var dir = Path.GetDirectoryName(full);
     if (string.IsNullOrEmpty(dir) || Directory.Exists(dir)) return null;
@@ -533,7 +529,7 @@ static string? OutputProblem(string path)
 /// 全部寫，或一份都不寫：先把每一個目標打開（不截斷），全部拿到了才清空、寫入。
 /// 任何一個打不開就把已經拿到的放掉、把這一次新建出來的空檔刪掉，回 false（呼叫端 exit 2）。
 /// </summary>
-static bool WriteAll(List<(string Label, string Path, Func<string> Content)> outputs)
+static bool WriteAll(List<(string Label, string Path, Func<string> Content)> outputs, string? root)
 {
     var opened = new List<(FileStream Stream, string Path, bool Created, Func<string> Content)>();
     try
@@ -543,9 +539,8 @@ static bool WriteAll(List<(string Label, string Path, Func<string> Content)> out
             var existed = File.Exists(path);
             try
             {
-                // 分析跑了一陣子，那段時間裡路徑可能被換成連結：打開之前再看一次（F4，見 OutputProblem）
-                if (IsLinkItself(Path.GetFullPath(path)))
-                    throw new IOException("it is a symbolic link or junction (reports are not written through links)");
+                // 分析跑了一陣子，那段時間裡路徑可能被換成連結：打開之前再看一次（F4，見 LinkProblem）
+                if (LinkProblem(Path.GetFullPath(path), root) is { } link) throw new IOException(link);
                 opened.Add((new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None),
                             path, !existed, content));
             }
@@ -607,6 +602,32 @@ static string? DefaultConfigIn(string root)
             $"'{Config.DefaultFileName}' in the scanned folder is a symbolic link or junction (or sits under one); " +
             "it is not read through links. Pass the file with --config if you mean to use it");
     return File.Exists(p) ? p : null;
+}
+
+/// <summary>報告不能經過連結寫出去的理由；沒有就是 null。<see cref="OutputProblem"/> 先問一次，開檔之前再問一次。</summary>
+/// <remarks>
+/// ⚠ 2026-12-25 資安掃描 F4：README 的 CI 範例把報告寫在 checkout 裡（`xamlkeys . --sarif xamlkeys.sarif`），
+///   PR 可以在那個位置放一個連結，寫進去就是寫到連結指的地方 —— 截斷別的檔、或在別處生一個新檔。
+/// - **在掃描根底下**：那些資料夾是被掃的 repo 放的，所以從根到檔的**每一段**都查（同一道 <see cref="SourceResolver.IsPlainPathUnder"/>：
+///   由外往內、讀不到屬性就拒絕、根之後不能有冒號）。只查最後一段的話，PR 把 `reports/` 換成接合點就繞過去了。
+/// - **在掃描根外面**：中間的資料夾是使用者自己指定的（macOS 的 /tmp 本身就是連結），只查最後一段，不然會誤傷。
+/// </remarks>
+static string? LinkProblem(string full, string? root)
+{
+    string? fullRoot = null;
+    if (root is not null)
+    {
+        try { fullRoot = Path.GetFullPath(root); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { }
+    }
+
+    if (fullRoot is not null && SourceResolver.IsUnder(fullRoot, full))
+        return SourceResolver.IsPlainPathUnder(fullRoot, full)
+            ? null
+            : "it is inside the scanned folder and goes through a symbolic link or junction, or names a ':' stream " +
+              "(reports are not written through links)";
+
+    return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
 }
 
 /// <summary>這一段自己是不是連結（符號連結或目錄接合點）—— 只讀它自己的連結資料，不跟過去。讀不到就當成不是（交給開檔去報錯）。</summary>

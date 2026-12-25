@@ -101,7 +101,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
     （根底下、沒有任何一段是連結）—— code-behind 與 `Directory.Build.props` 是連結就當成沒有。
     ⚠ **兩種新的 exit 2**：自動撿到的設定檔是連結（或在連結底下）時 exit 2 並說明（不默默跳過：
     設定檔可能在收緊門檻）；要用它就 `--config` 明寫。`--json`／`--sarif`／`--html`／`--md`／`--write-baseline`
-    的路徑**本身**是連結時 exit 2、不寫（路徑中間的資料夾是連結照舊可以，例如 macOS 的 `/tmp`）。
+    的路徑**本身**是連結時 exit 2、不寫；路徑在**掃描根底下**的話，從根到檔的每一段資料夾也都不能是連結
+    （PR 可以把 checkout 裡的 `reports/` 換成連結）。掃描根外面的中間資料夾是連結照舊可以，例如 macOS 的 `/tmp`。
   - **讓行程直接死掉的**（退出碼不在 0–3）：合併鏈很長時查找一層一個 stack frame（現在用自己的堆疊）、
     屬性值裡幾萬層 `{StaticResource {StaticResource …}}`（超過 64 層的那一段算成看不懂的引用，有計數）、
     專案檔 `ProjectReference` 裡的 NUL 字元、`--lang zh-Hant` 時特製鍵名讓翻譯樣式逾時
@@ -110,6 +111,8 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
     未閉合的泛型）、XAML 掃描（自訂元素堆疊、XmlnsDefinition 清單、ignore 註解、扁平的子元素、
     有鍵資源的內容指紋）、作用域查找、組字樣式比對、相近鍵名建議、UserControl 宿主遞迴、專案歸屬查詢、
     `.projitems` 重複匯入。全部是換演算法，**判定沒有變** —— 沒有加檔案大小上限或逾時（那會默默改結果）。
+    作用域查找不再替每本字典攤平一份它合併進來的全部鍵（長合併鏈會吃掉好幾 GB），找不到的鍵也不會每次都把合併圖走一遍；
+    組字樣式的索引只在分岔處有節點，很長的開頭／結尾不再一個字一個節點。
   - 檔名裡的 `%41` 這種字以前被當成 URI 解碼，讀到的是另一個檔；現在讀的就是列舉到的那個。
   - 內部的 `KeyDefinition.ContentHash` 改成 SHA-256 的十六進位（以前是整段序列化的內容），
     只拿來比相等，報告裡沒有它；命名空間前綴不同、指的是同一個命名空間的兩份定義現在算一模一樣。
