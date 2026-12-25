@@ -621,20 +621,22 @@ static string? LinkProblem(string full, string? root)
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { }
     }
 
-    if (fullRoot is not null && SourceResolver.IsUnder(fullRoot, full))
-        return SourceResolver.IsPlainPathUnder(fullRoot, full)
-            ? null
-            : "it is inside the scanned folder and goes through a symbolic link or junction, or names a ':' stream " +
-              "(reports are not written through links)";
-
-    // 掃描根外面、但在目前目錄底下（CI 的 checkout：掃 src/、報告寫在 checkout 根的 reports/）—— 那些資料夾一樣是被掃的
-    // 分支放的，每一段都查（提交後的審查：第一版只把掃描根當成不可信）。目前目錄以上照舊只查最後一段
+    // 掃描根底下、或目前目錄底下（CI 的 checkout：掃 src/、報告寫在 checkout 根的 reports/）—— 那些資料夾都是被掃的分支放的，
+    // 從**比較外層的那一個**開始逐段查。⚠ 提交後的審查兩輪：第一版只把掃描根當成不可信；第二版兩個都看了，
+    // 但在掃描根底下就只從根開始查 —— 目前目錄底下的 src/ 本身是連結、報告寫 src/r.json 就穿過去了。
+    // 兩者外面照舊只查最後一段（macOS 的 /tmp）
     var cwd = Path.GetFullPath(Directory.GetCurrentDirectory());
-    if (SourceResolver.IsUnder(cwd, full))
-        return SourceResolver.IsPlainPathUnder(cwd, full)
+    var inRoot = fullRoot is not null && SourceResolver.IsUnder(fullRoot, full);
+    var inCwd = SourceResolver.IsUnder(cwd, full);
+    if (inRoot || inCwd)
+    {
+        // 兩個都包含這個路徑時，一個一定是另一個的上層：短的那個就是外層
+        var outer = inRoot && (!inCwd || fullRoot!.Length <= cwd.Length) ? fullRoot! : cwd;
+        return SourceResolver.IsPlainPathUnder(outer, full)
             ? null
-            : "it is inside the working directory and goes through a symbolic link or junction, or names a ':' stream " +
-              "(reports are not written through links)";
+            : (outer == fullRoot ? "it is inside the scanned folder" : "it is inside the working directory") +
+              " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
+    }
 
     return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
 }

@@ -287,6 +287,23 @@ public class SecurityScanHostileTests : IDisposable
     }
 
     [Fact]
+    public void F4_a_scan_root_that_is_a_link_under_the_working_directory_does_not_let_the_report_through()
+    {
+        // 提交後的審查（第三輪）：報告在掃描根底下時第二版只從根開始查，而根本身（checkout 裡的 src/）是接合點 ——
+        // 報告就寫到接合點指的地方。要從目前目錄與掃描根裡比較外層的那個開始查。
+        var real = Directory.CreateDirectory(Path.Combine(_outside.FullName, "real-src"));
+        File.WriteAllText(Path.Combine(real.FullName, "Main.xaml"), Healthy);
+        File.WriteAllText(Path.Combine(real.FullName, "App.csproj"), WinExe);
+        if (!TryDirLink(Path.Combine(_dir.FullName, "src"), real.FullName)) return;
+
+        var (exit, _, err) = CliIn(_dir.FullName, "src", "--json", Path.Combine("src", "r.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("symbolic link or junction", err);
+        Assert.False(File.Exists(Path.Combine(real.FullName, "r.json")));
+    }
+
+    [Fact]
     public void F4_a_plain_folder_under_the_working_directory_is_still_written()
     {
         Put(Path.Combine("src", "Main.xaml"), Healthy);

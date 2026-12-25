@@ -126,6 +126,12 @@ public sealed class ScopeEngine
                     if (SideMatches(def, side)) return new LookupResult(LookupStatus.Found, def);
             if (scope.Merged.Count > 0) break;
         }
+        // 第三輪的審查：每個畫面合併**自己的**一本、那本定義 Accent 時，上面那段一碰到合併就停，又變成逐本往上找。
+        // 所以再沿合併圖走一小段（步數上限同上）：走完了就是答案，走不完才往上找 —— 往上找的成本至少是候選本數，總成本最多兩倍。
+        // ⚠ 還沒消掉的形狀（刻意，寫在這裡）：鍵定義在 n 本、從 n 條**不同的**鏈查、而那些鏈合併的字典又比 n 本多 ——
+        //   走不完、往上找又要碰每一本候選，每次 O(n)。要消掉得跨查找記住「誰走得到哪一本候選」，
+        //   那一份記憶跟著合併圖的深度長（F34 那條 L 層的鏈就是 L²/2），所以沒做。
+        if (WalkLookup(key, scopes, side, budget) is { } near) return near;
         return Upward(key, holders, scopes, chainId, side);
     }
 
@@ -167,7 +173,7 @@ public sealed class ScopeEngine
             if (seen.Add(scopes[i]) && reachedFrom.TryGetValue(scopes[i], out var from)) { best = i; winner = from; }
 
         if (best == int.MaxValue) return Missing(scopes, chainId);
-        if (winner == Several) return WalkLookup(key, scopes, side);   // 先後要看合併順序
+        if (winner == Several) return WalkLookup(key, scopes, side, int.MaxValue)!;   // 先後要看合併順序
         return new LookupResult(LookupStatus.Found, OwnKeysOf(_byId[winner])[key].First(def => SideMatches(def, side)));
     }
 
@@ -206,17 +212,22 @@ public sealed class ScopeEngine
         return parents;
     }
 
-    /// <summary>沿合併圖走的查找 —— 鏈上第一個走得到的作用域同時走得到兩本以上有這個鍵的字典時才用（先後要看合併順序）。</summary>
-    private LookupResult WalkLookup(string key, List<int> scopes, ThemeSide side)
+    /// <summary>
+    /// 沿合併圖走的查找。走超過 <paramref name="budget"/> 步就放棄、回 null（呼叫端改往上找）；
+    /// 鏈上第一個走得到的作用域同時走得到兩本以上有這個鍵的字典時不設上限（先後要看合併順序）。
+    /// </summary>
+    private LookupResult? WalkLookup(string key, List<int> scopes, ThemeSide side, int budget)
     {
         string? firstExternal = null;
         var visited = new HashSet<int>();
+        var steps = 0;
 
         foreach (var id in scopes)
         {
             string? scopeExternal = null;
             foreach (var d in Walk(id, visited))
             {
+                if (++steps > budget) return null;
                 if (d.Node is null)
                 {
                     scopeExternal ??= d.External;

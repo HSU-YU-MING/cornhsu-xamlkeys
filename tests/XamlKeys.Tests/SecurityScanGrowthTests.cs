@@ -431,11 +431,13 @@ public class SecurityScanGrowthTests : IDisposable
         Assert.True(g < Growth.Quadratic - 0.5, $"growth {g:0.00}");
     }
 
-    [Fact]
-    public void F34_review_the_same_key_in_every_page_does_not_make_each_lookup_visit_every_page()
+    [Theory]
+    [InlineData("own")]         // 每個畫面自己的 <Window.Resources> 定義 Accent（第二輪的審查）
+    [InlineData("merged")]      // 每個畫面合併自己的一本、那本定義 Accent（第三輪的審查）
+    [InlineData("unrelated")]   // Accent 只定義在 n 個畫面裡，從另外 n 個沒有它的畫面查（第三輪的審查）
+    public void F34_review_the_same_key_in_every_page_does_not_make_each_lookup_visit_every_page(string kind)
     {
-        // 第二輪的自動安全審查：每個畫面自己的 <Window.Resources> 都定義 Accent，n 個畫面各問一次自己的。
-        // 第一版每次查找都把 n 本「有 Accent 的字典」逐本往上找 —— n²，而走圖第一步就命中了。
+        // 同一個鍵定義在 n 本字典、從 n 條不同的鏈查。第一版每次查找都把那 n 本逐本往上找 —— n²，而走圖兩步內就有答案。
         var g = Growth.Of(n =>
         {
             static SourceLocation At(string f, int line) => new(f, line);
@@ -444,16 +446,32 @@ public class SecurityScanGrowthTests : IDisposable
             for (var i = 1; i <= n; i++)
             {
                 var page = new ResourceDictionaryNode { Id = i, File = $"P{i}.xaml", Location = At($"P{i}.xaml", 1) };
-                page.OwnKeys.Add(new KeyDefinition { Key = "Accent", Location = At(page.File, 2), DictionaryId = i });
+                var holder = page;
+                if (kind == "merged")
+                {
+                    holder = new ResourceDictionaryNode { Id = n + i, File = $"C{i}.xaml", Location = At($"C{i}.xaml", 1), IsStandaloneFile = true };
+                    page.Merged.Add(new MergedReference { RawSource = holder.File, Location = At(page.File, 2), ResolvedDictionaryId = holder.Id });
+                    dicts.Add(holder);
+                }
+                holder.OwnKeys.Add(new KeyDefinition { Key = "Accent", Location = At(holder.File, 3), DictionaryId = holder.Id });
                 dicts.Add(page);
+                if (kind == "unrelated")
+                    dicts.Add(new ResourceDictionaryNode { Id = n + i, File = $"Q{i}.xaml", Location = At($"Q{i}.xaml", 1) });
             }
             return () =>
             {
                 var engine = new ScopeEngine(dicts);
                 for (var i = 1; i <= n; i++)
                 {
-                    var r = engine.Lookup("Accent", [i], ThemeSide.Neutral);
-                    if (r.Status != LookupStatus.Found || r.Definition!.DictionaryId != i) throw new InvalidOperationException($"P{i}: {r.Status}");
+                    var from = kind == "own" ? i : n + i;
+                    var r = engine.Lookup("Accent", [kind == "merged" ? i : from], ThemeSide.Neutral);
+                    var ok = kind switch
+                    {
+                        "own" => r.Status == LookupStatus.Found && r.Definition!.DictionaryId == i,
+                        "merged" => r.Status == LookupStatus.Found && r.Definition!.DictionaryId == n + i,
+                        _ => r.Status == LookupStatus.NotFound,
+                    };
+                    if (!ok) throw new InvalidOperationException($"{kind} {i}: {r.Status}");
                 }
             };
         }, small: 400);
