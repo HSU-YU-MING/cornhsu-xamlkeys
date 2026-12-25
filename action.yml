@@ -23,7 +23,7 @@ inputs:
     required: false
     default: '.'
   version:
-    description: 'Cornhsu.XamlKeys tool version, such as 0.2.0 (default: the latest). The tool is 0.x: pin it, so a new release cannot change your build without a commit'
+    description: 'Cornhsu.XamlKeys tool version, such as 0.6.0 (default: the version released together with this action version). The tool is 0.x: a newer tool can change the verdict, so the default does not follow NuGet'
     required: false
     default: ''
   config:
@@ -147,8 +147,11 @@ runs:
         if [ -n "$XK_VERSION" ]; then
           dotnet tool install --tool-path "$dir" Cornhsu.XamlKeys --version "$XK_VERSION"
         else
-          # 0.x 沒有「只跟隨一個 major」的承諾可以給：不釘版本就是最新版。README 教使用者釘
-          dotnet tool install --tool-path "$dir" Cornhsu.XamlKeys
+          # 沒給 version 就裝「跟這一版 Action 一起發的那一版工具」，不是 NuGet 上最新的（2026-12-25 起）：
+          #   0.x 沒有相容承諾，裝最新的等於同一個 workflow 什麼都沒改、判定卻自己變了，
+          #   而且新工具可能不認得這一版 Action 傳的旗標（或反過來）。
+          #   ⚠ 這個數字 = CHANGELOG 最新的已發佈版本，scripts/verify-readme-facts.sh 守著（發版時 --update 一起改）。
+          dotnet tool install --tool-path "$dir" Cornhsu.XamlKeys --version 0.6.0
         fi
         echo "$dir" >> "$GITHUB_PATH"
 

@@ -234,7 +234,7 @@ come from the scanned repository).
 |---|---|---|
 | `root` | `.` | folder to scan |
 | `working-directory` | `.` | folder to run in; the paths below are relative to it |
-| `version` | latest | tool version to install; the tool is 0.x, so pin it |
+| `version` | the tool released with this action version | tool version to install; a newer tool can change the verdict, so the default does not follow NuGet |
 | `config` | `xamlkeys.config.json` in `root` | config file |
 | `baseline` | none | ratchet file: only findings outside it are reported |
 | `fail-on` | config, else `fail` | `fail` or `warn` |

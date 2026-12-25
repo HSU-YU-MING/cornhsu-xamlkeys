@@ -37,4 +37,18 @@ for f in README.md README.zh-Hant.md; do
   fi
 done
 
+# action.yml 沒給 version 時裝的那一版（2026-12-25 起不再是「NuGet 上最新的」）也要等於 CHANGELOG 最新的已發佈版本：
+# 不然 @vX.Y.Z 的 Action 沒寫 version 時裝到的是上一版的工具。
+if [ "${1:-}" = "--update" ]; then
+  sed -i -E "s/(Cornhsu\.XamlKeys --version )[0-9]+\.[0-9]+\.[0-9]+/\1$VER/" action.yml
+fi
+DEF="$(grep -oE 'Cornhsu\.XamlKeys --version [0-9]+\.[0-9]+\.[0-9]+' action.yml | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' ')"
+if [ "$DEF" != "$VER " ]; then
+  echo "FAIL: action.yml installs [${DEF% }] when version is empty, but the latest released version in CHANGELOG.md is $VER"
+  echo "      (run: bash scripts/verify-readme-facts.sh --update)"
+  FAIL=1
+else
+  echo "ok: action.yml installs $VER when version is empty (matches CHANGELOG.md)"
+fi
+
 exit $FAIL

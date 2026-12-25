@@ -12,6 +12,12 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 2026-12-24 全面稽核找到的問題，一次修完。
 
 ### Upgrading
+- **Action 沒寫 `version` 時，裝的是跟這一版 Action 一起發的那一版工具，不再是 NuGet 上最新的。**
+  以前 `uses: …@vX.Y.Z` 而沒寫 `version:` 的 workflow，今天跑和下個月跑可能裝到不同版的工具 ——
+  什麼都沒改，判定卻自己變了，新工具也可能不認得這一版 Action 傳的旗標。
+  寫了 `version:` 的照舊裝你寫的那一版。要跟著最新的走，寫 `version: '0.*'` 這種範圍。
+  `scripts/verify-readme-facts.sh` 多守一件事：`action.yml` 的預設版本 = CHANGELOG 最新的已發佈版本（`--update` 一起改）。
+
 
 - **`summary.configOverrides` 會比以前常是 `true`。** 設定檔（或命令列）寫了 `dialect`、`failOn`、`themeFiles`
   的話，它現在也算「有非預設設定」。被掃的樹裡自動撿到的設定檔寫了這幾個欄位，stderr 也會印那句
