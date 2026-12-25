@@ -218,7 +218,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 |---|---|---|
 | `root` | `.` | 要掃的資料夾 |
 | `working-directory` | `.` | 執行的資料夾；下面的路徑都相對於它 |
-| `version` | 最新版 | 要裝的工具版本；工具還在 0.x，要釘 |
+| `version` | 跟這一版 Action 一起發的那一版 | 要裝的工具版本；新版工具可能改變判定，所以預設不跟著 NuGet 走 |
 | `config` | `root` 裡的 `xamlkeys.config.json` | 設定檔 |
 | `baseline` | 無 | 棘輪檔：只報基準線外的 finding |
 | `fail-on` | 設定檔，否則 `fail` | `fail` 或 `warn` |
