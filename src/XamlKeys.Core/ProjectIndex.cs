@@ -30,13 +30,15 @@ public sealed partial class ProjectIndex
     {
         var xamlByDir = xamlFiles.ToLookup(f => Path.GetDirectoryName(Path.GetFullPath(f)) ?? "",
                                            StringComparer.OrdinalIgnoreCase);
+        var fullRoot = Path.GetFullPath(root);
+        var notALink = SourceResolver.NewLinkCache();
 
         foreach (var proj in projectFiles)
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(proj));
             if (dir is null) continue;
 
-            _projects.Add((dir, IsApplicationProject(proj, dir, xamlByDir), IsWinUiProject(proj, root)));
+            _projects.Add((dir, IsApplicationProject(proj, dir, xamlByDir), IsWinUiProject(proj, fullRoot, notALink)));
             if (proj.EndsWith(".vcxproj", StringComparison.OrdinalIgnoreCase)) CppProjectDirs.Add(dir);
             try
             {
@@ -51,6 +53,18 @@ public sealed partial class ProjectIndex
         // 最深的目錄排前面：巢狀專案要先比對到自己，不是父專案
         _projects.Sort((a, b) => b.Dir.Length.CompareTo(a.Dir.Length));
 
+        // ⚠ 依目錄建索引（2026-12-25 資安掃描 F25）：以前「這個檔屬於哪個專案」每問一次就把所有專案走一遍、
+        //   每個都組一次字串，而每個引用要問好幾次 —— 引用數 × 專案數。現在從檔案往上一層一層查表，
+        //   第一個查到的就是最深的那個專案目錄（跟「最深的排前面、第一個是前綴的」同一個答案）。
+        //   同一個目錄有兩個專案檔時，表裡留排序後的第一個（舊的線性掃描也是拿到那一個）。
+        foreach (var p in _projects)
+        {
+            if (p.IsApplication) _appDirs.Add(p.Dir);
+            if (p.IsWinUi) _winUiDirs.Add(p.Dir);
+            // 以分隔符結尾的目錄（磁碟根）在舊寫法裡從來比對不到（dir + 分隔符 會變成兩個分隔符），照舊不收
+            if (!EndsWithSeparator(p.Dir)) _byDir.TryAdd(p.Dir, p);
+        }
+
         // <ProjectReference>：哪些專案在建置上連在一起（見 Related）
         foreach (var proj in projectFiles)
         {
@@ -62,7 +76,11 @@ public sealed partial class ProjectIndex
             foreach (System.Text.RegularExpressions.Match m in
                      System.Text.RegularExpressions.Regex.Matches(text, """<ProjectReference\s+Include\s*=\s*"([^"]+)"""))
             {
-                var target = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(dir, m.Groups[1].Value.Replace('\\', Path.DirectorySeparatorChar))));
+                // ⚠ 這裡讀的是專案檔的原始文字，不是剖析過的 XML：Include 裡可以有真的 NUL 字元，
+                //   Path.GetFullPath 會丟 ArgumentException，整次稽核當掉（2026-12-25 資安掃描 F8）。那條邊不認，其他照常。
+                string? target;
+                try { target = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(dir, m.Groups[1].Value.Replace('\\', Path.DirectorySeparatorChar)))); }
+                catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
                 if (target is null) continue;
                 AddEdge(_references, dir, target);   // dir 參考 target
                 AddEdge(_referencedBy, target, dir);
@@ -83,18 +101,27 @@ public sealed partial class ProjectIndex
 
     /// <summary>這個檔屬於應用程式專案嗎？找不到所屬專案時當成應用程式（保守：維持完整檢查）。</summary>
     /// <summary>這個專案目錄是應用程式嗎？／是 WinUI 嗎？（給「連結進專案」的檔用，見 Analyzer.Context.ProjectOfFile）</summary>
-    public bool IsApplicationDir(string dir) => _projects.Any(p => string.Equals(p.Dir, dir, StringComparison.OrdinalIgnoreCase) && p.IsApplication);
-    public bool IsWinUiDir(string dir) => _projects.Any(p => string.Equals(p.Dir, dir, StringComparison.OrdinalIgnoreCase) && p.IsWinUi);
+    public bool IsApplicationDir(string dir) => _appDirs.Contains(dir);
+    public bool IsWinUiDir(string dir) => _winUiDirs.Contains(dir);
 
-    public bool IsInApplication(string file)
+    private readonly Dictionary<string, (string Dir, bool IsApplication, bool IsWinUi)> _byDir = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _appDirs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _winUiDirs = new(StringComparer.OrdinalIgnoreCase);
+
+    private static bool EndsWithSeparator(string dir) =>
+        dir.EndsWith(Path.DirectorySeparatorChar) || dir.EndsWith(Path.AltDirectorySeparatorChar);
+
+    /// <summary>檔案所屬的（最深的）專案；沒有就是 null。從檔案所在的目錄往上查表。</summary>
+    private (string Dir, bool IsApplication, bool IsWinUi)? ProjectOf(string file)
     {
-        var full = Path.GetFullPath(file);
-        foreach (var (dir, isApp, _) in _projects)
-            if (full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                return isApp;
-
-        return _projects.Count == 0;
+        if (_byDir.Count == 0) return null;
+        for (var dir = Path.GetDirectoryName(Path.GetFullPath(file)); dir is not null; dir = Path.GetDirectoryName(dir))
+            if (_byDir.TryGetValue(dir, out var p)) return p;
+        return null;
     }
+
+    public bool IsInApplication(string file) =>
+        ProjectOf(file) is { } p ? p.IsApplication : _projects.Count == 0;
 
     /// <summary>
     /// 這個檔所在的專案是 WinUI 嗎？
@@ -104,15 +131,7 @@ public sealed partial class ProjectIndex
     /// `tools/theme-shadow/WinUIReferenceCapture` 輔助工具寫了 `<UseWinUI>true</UseWinUI>` ——
     /// 一個 csproj 就把整次掃描的合併優先序翻過來，shadowed 的贏家與輸家全部對調。
     /// </summary>
-    public bool IsInWinUi(string file)
-    {
-        var full = Path.GetFullPath(file);
-        foreach (var (dir, _, winui) in _projects)
-            if (full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                return winui;
-
-        return false;
-    }
+    public bool IsInWinUi(string file) => ProjectOf(file)?.IsWinUi ?? false;
 
     /// <summary>規則 91：不屬於任何專案的檔，往上找到第一個「底下有專案」的資料夾 —— 那些專案全是 WinUI 嗎？</summary>
     /// <remarks>⚠ 2026-11-15 第十四輪 Windows-universal-samples：<c>Samples/ContentIndexer/shared/xaml/</c> 裡有幾頁是沒人收的舊副本
@@ -120,16 +139,25 @@ public sealed partial class ProjectIndex
     ///   <c>ApplicationPageBackgroundThemeBrush</c> 這種 UWP 內建的鍵就被報成懸空（11 筆）。</remarks>
     public bool NearestProjectsAreWinUi(string file)
     {
-        var dir = Path.GetDirectoryName(Path.GetFullPath(file));
-        while (dir is not null)
+        // 每個目錄「自己或底下有沒有專案、是不是全是 WinUI」先算好一次（F25：以前每一層都把所有專案走一遍）
+        if (_underDir is null)
         {
-            var under = _projects.Where(p => p.Dir.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
-                                             || string.Equals(p.Dir, dir, StringComparison.OrdinalIgnoreCase)).ToList();
-            if (under.Count > 0) return under.All(p => p.IsWinUi);
-            dir = Path.GetDirectoryName(dir);
+            _underDir = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in _projects)
+                for (var a = p.Dir; a is not null; a = Path.GetDirectoryName(a))
+                {
+                    // 舊寫法對以分隔符結尾的目錄（磁碟根）只認「就是它」，不認它底下的
+                    if (EndsWithSeparator(a) && !string.Equals(a, p.Dir, StringComparison.OrdinalIgnoreCase)) continue;
+                    _underDir[a] = (_underDir.TryGetValue(a, out var all) ? all : true) && p.IsWinUi;
+                }
         }
+
+        for (var dir = Path.GetDirectoryName(Path.GetFullPath(file)); dir is not null; dir = Path.GetDirectoryName(dir))
+            if (_underDir.TryGetValue(dir, out var allWinUi)) return allWinUi;
         return false;
     }
+
+    private Dictionary<string, bool>? _underDir;
 
     /// <summary>這個檔所屬的專案目錄（找不到回 null）。</summary>
     private readonly Dictionary<string, HashSet<string>> _references = new(StringComparer.OrdinalIgnoreCase);
@@ -173,15 +201,7 @@ public sealed partial class ProjectIndex
         return seen;
     }
 
-    public string? ProjectDirOf(string file)
-    {
-        var full = Path.GetFullPath(file);
-        foreach (var (dir, _, _) in _projects)
-            if (full.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                return dir;
-
-        return null;
-    }
+    public string? ProjectDirOf(string file) => ProjectOf(file)?.Dir;
 
     private static bool IsApplicationProject(string proj, string dir, ILookup<string, string> xamlByDir)
     {
@@ -215,7 +235,7 @@ public sealed partial class ProjectIndex
     }
 
     /// <summary>WinUI 3／UWP 專案的辨識：csproj 的宣告，不是 XAML 的寫法。</summary>
-    private static bool IsWinUiProject(string proj, string root)
+    private static bool IsWinUiProject(string proj, string fullRoot, Dictionary<string, bool> notALink)
     {
         // C++ 能寫 XAML 的只有 UWP／WinUI（WPF 沒有 C++ 的 XAML）。
         // ⚠ 2026-11-15 第八輪 Windows Terminal：舊版只讀 .csproj，C++ 專案的 XAML 被當成 WPF，
@@ -233,14 +253,17 @@ public sealed partial class ProjectIndex
             // ⚠ 2026-11-15 第十二輪 DevWinUI：<UseWinUI> 寫在 repo 根的 Directory.Build.props，專案檔裡沒有 ——
             //   舊版把整個 WinUI 函式庫當成 WPF，991 筆假懸空（SymbolThemeFontFamily、UseSystemFocusVisuals…）。
             //   只在掃描根底下找。
-            var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var trimmedRoot = fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             for (var d = Path.GetDirectoryName(Path.GetFullPath(proj)); d is not null
-                 && (string.Equals(d, fullRoot, StringComparison.OrdinalIgnoreCase)
-                     || d.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+                 && (string.Equals(d, trimmedRoot, StringComparison.OrdinalIgnoreCase)
+                     || d.StartsWith(trimmedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
                  d = Path.GetDirectoryName(d))
             {
                 var props = Path.Combine(d, "Directory.Build.props");
-                if (!File.Exists(props)) continue;
+                // ⚠ 先過跟合併路徑同一道檢查（2026-12-25 資安掃描 F13）：PR 可以把 Directory.Build.props（或中間任一層資料夾）
+                //   做成連結 —— 指到 /dev/zero 讀到記憶體不足、指到管線卡到逾時、Windows 上指到 \\主機\分享 送出 NTLM。
+                //   是連結就當成這一層沒有，照 MSBuild 的規矩繼續往上找（連結裡的內容一律跳過，SECURITY.md）。
+                if (!SourceResolver.IsPlainPathUnder(trimmedRoot, props, notALinkCache: notALink) || !File.Exists(props)) continue;
                 return HasWinUiMarker(File.ReadAllText(props));
             }
             return false;

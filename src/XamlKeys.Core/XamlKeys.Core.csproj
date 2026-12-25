@@ -10,6 +10,8 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="XamlKeys.Tests" />
+    <!-- CLI 的自動設定檔要走同一道連結檢查（SourceResolver.IsPlainPathUnder，2026-12-25 資安掃描 F31） -->
+    <InternalsVisibleTo Include="xamlkeys" />
   </ItemGroup>
 
   <!-- WinUI 框架提供的資源鍵（microsoft/microsoft-ui-xaml，MIT）。

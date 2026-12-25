@@ -113,9 +113,23 @@ public sealed partial class SourceResolver
     /// <summary>讀一段路徑自己的屬性（不跟著連結走）。測試換掉它來模擬「讀不到」。</summary>
     internal Func<string, FileAttributes> Attributes { get; set; } = File.GetAttributes;
 
-    private bool IsAllowed(string full)
+    private bool IsAllowed(string full) => IsPlainPathUnder(_root, full, IsLink, _notALink);
+
+    /// <summary>
+    /// 被掃的 repo 寫的路徑，碰檔案系統之前的那道檢查：只認 <paramref name="root"/> 底下、根之後沒有冒號、
+    /// 從根到它的每一段都不是符號連結或目錄接合點（讀不到屬性就當成是）。
+    /// </summary>
+    /// <remarks>
+    /// 2026-12-25 資安掃描（F2、F13、F31）抓到三個地方沒有走這道檢查：code-behind 的候選、
+    /// <c>Directory.Build.props</c>、被掃的樹裡自動撿到的 <c>xamlkeys.config.json</c>。三個都是被掃的 repo
+    /// 放得進連結的位置，連過去就讀到根外面（Windows 上指到 \\主機\分享 還會送出 NTLM 認證）。
+    /// 它們現在都呼叫這一支，規則只有一份。
+    /// </remarks>
+    internal static bool IsPlainPathUnder(string root, string full, Func<string, bool>? isLink = null,
+                                          Dictionary<string, bool>? notALinkCache = null)
     {
-        var root = _root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        isLink ??= DefaultIsLink;
+        root = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);   // 呼叫端給的是完整路徑
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, PathComparison)) return false;
 
         // 根之後不能有冒號：Windows 的替代資料流（x.xaml:s）與 Themes::$INDEX_ALLOCATION 會繞過逐段檢查
@@ -129,10 +143,19 @@ public sealed partial class SourceResolver
                      [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
         {
             cur = cur + Path.DirectorySeparatorChar + part;
-            if (!_notALink.TryGetValue(cur, out var ok)) _notALink[cur] = ok = !IsLink(cur);
+            bool ok;
+            if (notALinkCache is null) ok = !isLink(cur);
+            else if (!notALinkCache.TryGetValue(cur, out ok)) notALinkCache[cur] = ok = !isLink(cur);
             if (!ok) return false;
         }
         return true;
+    }
+
+    private static bool DefaultIsLink(string path)
+    {
+        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return true; }
     }
 
     /// <summary>路徑比較跟著檔案系統走：Windows／macOS 不分大小寫，其他分。
@@ -141,7 +164,10 @@ public sealed partial class SourceResolver
     private static readonly StringComparison PathComparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private readonly Dictionary<string, bool> _notALink =
+    private readonly Dictionary<string, bool> _notALink = NewLinkCache();
+
+    /// <summary>「這一段不是連結」的快取。比較方式跟著檔案系統（見 <see cref="PathComparison"/>）。</summary>
+    internal static Dictionary<string, bool> NewLinkCache() =>
         new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
     /// <summary>這一段是不是連結。**判不出來就當成是**（fail closed）：只有「不存在」才算不是。</summary>
@@ -196,9 +222,16 @@ public sealed partial class SourceResolver
             if (link.Contains("%("))
             {
                 if (WildcardLink(include, link) is { } w)
-                    _wildcardLinks.Add((dir, w.LinkPrefix,
+                {
+                    // 依專案目錄分組、同一條只記一次（2026-12-25 資安掃描 F11：以前每一個解析不到的合併都把整棵樹的萬用字元連結走一遍）
+                    if (!_wildcardLinks.TryGetValue(dir, out var forProject))
+                        _wildcardLinks[dir] = forProject = [];
+                    var entry = (w.LinkPrefix,
                         Path.GetFullPath(Path.Combine(dir, w.IncludeBase.Replace('\\', Path.DirectorySeparatorChar))),
-                        w.Extension, w.Recursive));
+                        w.Extension, w.Recursive);
+                    if (_wildcardSeen.Add((dir, entry.LinkPrefix, entry.Item2, entry.Extension, entry.Recursive)))
+                        forProject.Add(entry);
+                }
                 continue;
             }
 
@@ -210,17 +243,25 @@ public sealed partial class SourceResolver
         // 路徑是相對於 .projitems 所在的資料夾（App.xaml 寫 Source="Views/Styles/…" 就是那個路徑）。
         // ⚠ 2026-11-15 第十五輪 NuGetPackageExplorer：WinUI 頭專案匯入 NugetPackageExplorer.Shared.Legacy.projitems，
         //   13 本樣式字典全在共用專案裡 —— 舊版一本都解析不到，覆蓋率 50%，213 筆 external。
+        // ⚠ 同一個 .projitems 只讀一次（2026-12-25 資安掃描 F18）：以前每個 <Import> 都重讀、重剖析一次，
+        //   一個專案檔寫 N 次同一個 Import、那個檔有 M 大，就是 N × M。讀出來的 (Link, 檔) 留著，換專案只重新登記。
+        var imported = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var import in doc.Descendants().Where(e => e.Name.LocalName == "Import"))
         {
             var project = import.Attribute("Project")?.Value;
             if (project is null || !project.EndsWith(".projitems", StringComparison.OrdinalIgnoreCase)) continue;
             if (project.Contains("$(")) project = ExpandProperties(project, props);
             if (project.Contains("$(")) continue;
-            var itemsFile = Path.GetFullPath(Path.Combine(dir, project.Replace('\\', Path.DirectorySeparatorChar)));
-            if (!Exists(itemsFile)) continue;
+            string itemsFile;
+            try { itemsFile = Path.GetFullPath(Path.Combine(dir, project.Replace('\\', Path.DirectorySeparatorChar))); }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+            if (!imported.Add(itemsFile) || !Exists(itemsFile)) continue;
             ReadSharedItems(itemsFile, dir);
         }
     }
+
+    /// <summary>讀過的 .projitems → 它裡面的 (Link, 實際的檔)。</summary>
+    private readonly Dictionary<string, List<(string Link, string Target)>> _sharedItems = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 讀專案檔（.csproj／.vbproj／.projitems）成 XML。讀不了、有 DTD、巢狀太深都回 null（呼叫端當成沒有連結）。
@@ -239,15 +280,18 @@ public sealed partial class SourceResolver
         {
             DtdProcessing = System.Xml.DtdProcessing.Prohibit,
             XmlResolver = null,
+            CloseInput = true,
         };
         try
         {
-            using (var probe = System.Xml.XmlReader.Create(path, settings))
+            // ⚠ 自己開檔再交串流，不要交路徑字串（2026-12-25 資安掃描 F32）：XmlReader.Create(string) 把路徑當 URI 解，
+            //   檔名裡的 %2F／%5C 會被解碼成分隔符 —— 開到的是另一個檔，而 Exists 那道檢查查的是字面上的這一個。
+            using (var probe = System.Xml.XmlReader.Create(File.OpenRead(path), settings))
                 while (probe.Read())
                     if (probe.NodeType == System.Xml.XmlNodeType.Element && probe.Depth >= XamlScanner.MaxElementDepth)
                         return null;
 
-            using var reader = System.Xml.XmlReader.Create(path, settings);
+            using var reader = System.Xml.XmlReader.Create(File.OpenRead(path), settings);
             return System.Xml.Linq.XDocument.Load(reader);
         }
         catch (Exception e) when (e is IOException or System.Xml.XmlException or UnauthorizedAccessException)
@@ -258,25 +302,33 @@ public sealed partial class SourceResolver
 
     private void ReadSharedItems(string itemsFile, string importingDir)
     {
-        if (LoadProjectXml(itemsFile) is not { } doc) return;
-
-        var itemsDir = Path.GetDirectoryName(itemsFile)!;
-        var props = ReadProperties(doc, itemsDir);
-        foreach (var item in doc.Descendants())
+        if (!_sharedItems.TryGetValue(itemsFile, out var items))
         {
-            var include = item.Attribute("Include")?.Value;
-            if (include is null) continue;
-            if (include.Contains("$(")) include = ExpandProperties(include, props);
-            if (include.Contains("$(") || include.Contains('*')) continue;
-            if (!include.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)
-                && !include.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase)) continue;
+            _sharedItems[itemsFile] = items = [];
+            if (LoadProjectXml(itemsFile) is not { } doc) return;
 
-            var target = Path.GetFullPath(Path.Combine(itemsDir, include.Replace('\\', Path.DirectorySeparatorChar)));
-            var link = item.Attribute("Link")?.Value
-                    ?? item.Elements().FirstOrDefault(e => e.Name.LocalName == "Link")?.Value
-                    ?? Path.GetRelativePath(itemsDir, target);
-            AddLink(importingDir, link, target);
+            var itemsDir = Path.GetDirectoryName(itemsFile)!;
+            var props = ReadProperties(doc, itemsDir);
+            foreach (var item in doc.Descendants())
+            {
+                var include = item.Attribute("Include")?.Value;
+                if (include is null) continue;
+                if (include.Contains("$(")) include = ExpandProperties(include, props);
+                if (include.Contains("$(") || include.Contains('*')) continue;
+                if (!include.EndsWith(".xaml", StringComparison.OrdinalIgnoreCase)
+                    && !include.EndsWith(".axaml", StringComparison.OrdinalIgnoreCase)) continue;
+
+                string target;
+                try { target = Path.GetFullPath(Path.Combine(itemsDir, include.Replace('\\', Path.DirectorySeparatorChar))); }
+                catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { continue; }
+                var link = item.Attribute("Link")?.Value
+                        ?? item.Elements().FirstOrDefault(e => e.Name.LocalName == "Link")?.Value
+                        ?? Path.GetRelativePath(itemsDir, target);
+                items.Add((link, target));
+            }
         }
+
+        foreach (var (link, target) in items) AddLink(importingDir, link, target);
     }
 
     private void AddLink(string dir, string link, string target)
@@ -303,9 +355,9 @@ public sealed partial class SourceResolver
     ///   App.xaml、Styles.xaml 都從那裡連結進來 —— 不展開的話 391 筆 external、覆蓋率 61%、exit 3。
     /// ⚠ 往上找只在**掃描根底下**，存在檢查一律走 <see cref="Exists"/>（安全閘門）。算不出來的屬性就不展開（維持 external）。
     /// </remarks>
-    private Dictionary<string, string> ReadProperties(System.Xml.Linq.XDocument doc, string projectDir)
+    private Props ReadProperties(System.Xml.Linq.XDocument doc, string projectDir)
     {
-        var props = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        var props = new Props
         {
             ["MSBuildThisFileDirectory"] = projectDir + Path.DirectorySeparatorChar,
             ["MSBuildProjectDirectory"] = projectDir,
@@ -321,7 +373,7 @@ public sealed partial class SourceResolver
         return props;
     }
 
-    private string? EvaluateProperty(string raw, Dictionary<string, string> props, string projectDir)
+    private string? EvaluateProperty(string raw, Props props, string projectDir)
     {
         var m = FileAboveRegex().Match(raw);
         if (m.Success)
@@ -339,8 +391,38 @@ public sealed partial class SourceResolver
     }
 
     /// <summary>把 $(Name) 換成已知的屬性；不認得的照原樣留著（含「$(」的路徑在磁碟上不存在，解析自然失敗 —— 不猜）。</summary>
-    private static string ExpandProperties(string text, Dictionary<string, string> props) =>
-        PropertyRefRegex().Replace(text, m => props.TryGetValue(m.Groups["n"].Value, out var v) ? v : m.Value);
+    /// <remarks>
+    /// ⚠ 展開有上限（2026-12-25 資安掃描 F17）：<c>&lt;B&gt;$(A)$(A)…&lt;/B&gt;&lt;C&gt;$(B)$(B)…&lt;/C&gt;</c> 每一行長度乘十，
+    ///   十行就是十億個字 —— 沒有 DTD 的 billion laughs，行程記憶體不足直接死掉。
+    ///   一次展開的結果超過 <see cref="MaxExpandedLength"/>，或這個檔累計展開超過 <see cref="MaxExpandedPerFile"/>，
+    ///   就**不展開**、照原樣留著 <c>$(…)</c>：呼叫端本來就把含 <c>$(</c> 的路徑當成算不出來（維持 external，覆蓋率看得到）。
+    ///   真的路徑屬性遠小於這兩個數字。
+    /// </remarks>
+    private static string ExpandProperties(string text, Props props)
+    {
+        var length = text.Length;
+        foreach (Match m in PropertyRefRegex().Matches(text))
+            if (props.TryGetValue(m.Groups["n"].Value, out var v))
+            {
+                length += v.Length - m.Length;
+                if (length > MaxExpandedLength) return text;
+            }
+        if (length > props.Budget) return text;
+        props.Budget -= length;
+        return PropertyRefRegex().Replace(text, m => props.TryGetValue(m.Groups["n"].Value, out var v) ? v : m.Value);
+    }
+
+    /// <summary>一次展開的結果最多幾個字。Windows 的長路徑上限是 32,767。</summary>
+    internal const int MaxExpandedLength = 32_767;
+
+    /// <summary>一個專案檔累計最多展開出幾個字。</summary>
+    internal const int MaxExpandedPerFile = 4_000_000;
+
+    /// <summary>一個專案檔的屬性，連同它還剩多少展開的額度。</summary>
+    private sealed class Props() : Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        public int Budget = MaxExpandedPerFile;
+    }
 
     [GeneratedRegex(@"^\$\(\[MSBuild\]::GetDirectoryNameOfFileAbove\(\s*\$\(MSBuildThisFileDirectory\)\s*,\s*(?<f>[^)]+)\)\)")]
     private static partial Regex FileAboveRegex();
@@ -350,7 +432,13 @@ public sealed partial class SourceResolver
 
     private static string NormalizeLink(string p) => p.Replace('\\', '/').TrimStart('/').ToLowerInvariant();
 
-    private readonly List<(string Project, string LinkPrefix, string IncludeBase, string Extension, bool Recursive)> _wildcardLinks = [];
+    /// <summary>專案目錄 → 它的萬用字元連結。</summary>
+    private readonly Dictionary<string, List<(string LinkPrefix, string IncludeBase, string Extension, bool Recursive)>> _wildcardLinks =
+        new(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly HashSet<(string, string, string, string, bool)> _wildcardSeen = [];
+
+    /// <summary>(專案目錄, 相對路徑) → <see cref="Linked"/> 的答案。同一個 Source 在很多檔裡出現時只查一次檔案系統。</summary>
+    private readonly Dictionary<(string Project, string Relative), string?> _linkedCache = [];
 
     /// <summary>Include「base\**\*.ext」或「base\*.ext」＋ Link「prefix\%(RecursiveDir)%(Filename)%(Extension)」→ 各部分；其餘形狀 null。</summary>
     internal static (string IncludeBase, string Extension, bool Recursive, string LinkPrefix)? WildcardLink(string include, string link)
@@ -376,12 +464,18 @@ public sealed partial class SourceResolver
     /// <summary>這個專案目錄底下的相對路徑，是不是連結進來的檔？</summary>
     private string? Linked(string projectDir, string relative)
     {
+        if (_linkedCache.TryGetValue((projectDir, relative), out var cached)) return cached;
+        return _linkedCache[(projectDir, relative)] = LinkedUncached(projectDir, relative);
+    }
+
+    private string? LinkedUncached(string projectDir, string relative)
+    {
         if (_links.TryGetValue((projectDir, NormalizeLink(relative)), out var target) && Exists(target)) return target;
+        if (!_wildcardLinks.TryGetValue(projectDir, out var forProject)) return null;
 
         var rel = relative.Replace('\\', '/').TrimStart('/');
-        foreach (var (proj, prefix, includeBase, ext, recursive) in _wildcardLinks)
+        foreach (var (prefix, includeBase, ext, recursive) in forProject)
         {
-            if (!string.Equals(proj, projectDir, PathComparison)) continue;
             if (!rel.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
             var rest = rel[prefix.Length..];
             if (rest.Length == 0 || !rest.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) continue;
@@ -525,18 +619,41 @@ public sealed partial class SourceResolver
             foreach (var p in linkers) yield return p;
 
         var dir = Path.GetDirectoryName(Path.GetFullPath(file));
+        var rootYielded = false;
         while (dir is not null && dir.StartsWith(_root, StringComparison.OrdinalIgnoreCase))
         {
-            if (Directory.EnumerateFiles(dir, "*.csproj").Any()
-                || Directory.EnumerateFiles(dir, "*.vcxproj").Any()
-                || Directory.EnumerateFiles(dir, "*.vbproj").Any()) yield return dir;
+            if (HasProjectFile(dir))
+            {
+                rootYielded |= string.Equals(dir, _root, StringComparison.OrdinalIgnoreCase);
+                yield return dir;
+            }
             var parent = Path.GetDirectoryName(dir);
             if (parent == dir) break;
             dir = parent;
         }
 
-        yield return _root;
+        // 根已經以「有專案檔的目錄」給過了，不要再給一次（同一個目錄再查一輪，F11）
+        if (!rootYielded) yield return _root;
     }
+
+    /// <summary>
+    /// 這個目錄底下直接有專案檔嗎。每個目錄只列一次（2026-12-25 資安掃描 F24：以前每一個解析不到的合併
+    /// 都把往上每一層目錄重列三次）。
+    /// </summary>
+    private bool HasProjectFile(string dir)
+    {
+        if (_hasProjectFile.TryGetValue(dir, out var has)) return has;
+        try
+        {
+            has = Directory.EnumerateFiles(dir, "*.csproj").Any()
+                  || Directory.EnumerateFiles(dir, "*.vcxproj").Any()
+                  || Directory.EnumerateFiles(dir, "*.vbproj").Any();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { has = false; }
+        return _hasProjectFile[dir] = has;
+    }
+
+    private readonly Dictionary<string, bool> _hasProjectFile = new(StringComparer.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"^/?(?<a>[^/;]+);component(?<p>/.*)$", RegexOptions.IgnoreCase)]
     private static partial Regex ComponentRegex();

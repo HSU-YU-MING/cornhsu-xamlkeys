@@ -95,6 +95,24 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
   `XDocument.Load(path)` 的預設設定 —— XAML 早就鎖了，專案檔沒有。實測 `Link="&lnk;"` 真的被解成實體的值。
   現在跟 XAML 同一套：`DtdProcessing = Prohibit`、`XmlResolver = null`、同一個巢狀深度上限；有 DTD 或太深的
   專案檔跳過不讀（它連進來的字典變成解析不到的合併，覆蓋率那道門看得到）。SECURITY.md 一併寫明。
+- **2026-12-25 資安掃描：PR 能讓稽核卡住、當掉，或跟著連結讀寫根外面的檔。** 一次修完：
+  - **跟著連結走的四個地方**：code-behind 的候選檔、`Directory.Build.props`、掃描根裡自動撿到的
+    `xamlkeys.config.json`、報告與 baseline 的輸出路徑。前三個現在跟合併路徑走同一道檢查
+    （根底下、沒有任何一段是連結）—— code-behind 與 `Directory.Build.props` 是連結就當成沒有。
+    ⚠ **兩種新的 exit 2**：自動撿到的設定檔是連結（或在連結底下）時 exit 2 並說明（不默默跳過：
+    設定檔可能在收緊門檻）；要用它就 `--config` 明寫。`--json`／`--sarif`／`--html`／`--md`／`--write-baseline`
+    的路徑**本身**是連結時 exit 2、不寫（路徑中間的資料夾是連結照舊可以，例如 macOS 的 `/tmp`）。
+  - **讓行程直接死掉的**（退出碼不在 0–3）：合併鏈很長時查找一層一個 stack frame（現在用自己的堆疊）、
+    屬性值裡幾萬層 `{StaticResource {StaticResource …}}`（超過 64 層的那一段算成看不懂的引用，有計數）、
+    專案檔 `ProjectReference` 裡的 NUL 字元、`--lang zh-Hant` 時特製鍵名讓翻譯樣式逾時
+    （逾時就照英文印）、專案檔屬性一層層互相展開成十億個字（超過上限就不展開，維持解析不到的合併）。
+  - **平方以上的成長**（PR 寫得夠大就讓 CI 卡到逾時）：C# 掃描（行號、每個類別／型別／字一支樣式、
+    未閉合的泛型）、XAML 掃描（自訂元素堆疊、XmlnsDefinition 清單、ignore 註解、扁平的子元素、
+    有鍵資源的內容指紋）、作用域查找、組字樣式比對、相近鍵名建議、UserControl 宿主遞迴、專案歸屬查詢、
+    `.projitems` 重複匯入。全部是換演算法，**判定沒有變** —— 沒有加檔案大小上限或逾時（那會默默改結果）。
+  - 檔名裡的 `%41` 這種字以前被當成 URI 解碼，讀到的是另一個檔；現在讀的就是列舉到的那個。
+  - 內部的 `KeyDefinition.ContentHash` 改成 SHA-256 的十六進位（以前是整段序列化的內容），
+    只拿來比相等，報告裡沒有它；命名空間前綴不同、指的是同一個命名空間的兩份定義現在算一模一樣。
 
 ## [0.6.0] - 2026-12-17
 

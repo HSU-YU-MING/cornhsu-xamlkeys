@@ -88,22 +88,34 @@ public static class NearMiss
     /// 轉置是最典型的打字錯誤（`PrimaryBrsuh` ↔ `PrimaryBrush`），
     /// 純 Levenshtein 算它 2 次，在相異部分只有兩三個字時一定超標。
     /// </summary>
-    private static int Distance(string a, string b, int budget)
+    /// <remarks>
+    /// ⚠ 只算對角線兩側 <paramref name="budget"/> 格以內（2026-12-25 資安掃描 F22）。離對角線更遠的格子，
+    ///   值一定大於 budget（光是長度差就要那麼多次插入／刪除），算了也只會被丟掉 —— 那一帶一律當成「超標」。
+    ///   結果跟整張表算完一樣（距離不超過 budget 時一模一樣，超過時一樣回 -1），工作量從 長×長 變成 長×budget。
+    ///   以前整張表都算：兩個三萬字的鍵一對就是九億格，而鍵名與配對數都是被掃的 XAML 決定的。
+    /// </remarks>
+    internal static int Distance(string a, string b, int budget)
     {
         if (Math.Abs(a.Length - b.Length) > budget) return -1;
 
+        var over = budget + 1;                   // 帶外的格子：一定超標
         // 三列：prev2 給轉置用
         var prev2 = new int[b.Length + 1];
         var prev = new int[b.Length + 1];
         var cur = new int[b.Length + 1];
-        for (var j = 0; j <= b.Length; j++) prev[j] = j;
+        Array.Fill(prev2, over);
+        Array.Fill(cur, over);
+        for (var j = 0; j <= b.Length; j++) prev[j] = j <= budget ? j : over;
 
         for (var i = 1; i <= a.Length; i++)
         {
-            cur[0] = i;
-            var rowMin = cur[0];
+            var lo = Math.Max(1, i - budget);
+            var hi = Math.Min(b.Length, i + budget);
+            cur[lo - 1] = lo - 1 == 0 ? i : over;   // 帶的左邊一格（第 0 欄是真的值 i）
+            if (hi + 1 <= b.Length) cur[hi + 1] = over;
+            var rowMin = lo - 1 == 0 ? i : over;
 
-            for (var j = 1; j <= b.Length; j++)
+            for (var j = lo; j <= hi; j++)
             {
                 var cost = a[i - 1] == b[j - 1] ? 0 : 1;
                 var v = Math.Min(Math.Min(cur[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
@@ -112,6 +124,7 @@ public static class NearMiss
                 if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1])
                     v = Math.Min(v, prev2[j - 2] + 1);
 
+                if (v > over) v = over;
                 cur[j] = v;
                 if (v < rowMin) rowMin = v;
             }

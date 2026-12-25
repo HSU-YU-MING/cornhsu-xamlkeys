@@ -35,13 +35,30 @@ public static class MarkupExtensions
         // {} 跳脫：整個值是字面文字
         if (trimmed.Length > 1 && trimmed[1] == '}') return found;
 
-        ParseExtension(value, start, found);
+        ParseExtension(value, start, found, 0);
         return found;
     }
 
+    /// <summary>
+    /// 一個屬性值裡 extension 巢狀的上限。真的 XAML 頂多三四層（<c>{Binding X, Converter={StaticResource K}}</c> 是兩層）。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 2026-12-25 資安掃描 F9：<see cref="XamlScanner.MaxElementDepth"/> 只管元素的巢狀，管不到一個屬性值裡的大括號。
+    ///   <c>{StaticResource {StaticResource {…}}}</c> 疊個幾萬層，這裡的遞迴就 stack overflow —— 行程直接死掉，
+    ///   退出碼不在 0–3 裡（XamlScanner 的深度檢查擋的就是同一種死法）。
+    ///   超過的那一段不往下看，記成一個「看不懂的引用」（unresolved），summary 看得到，不是安靜地漏掉。
+    /// </remarks>
+    internal const int MaxNesting = 64;
+
     /// <summary>解析 open 位置的一個 extension，並遞迴進它的參數找巢狀的引用。</summary>
-    private static void ParseExtension(string s, int open, List<ExtensionRef> found)
+    private static void ParseExtension(string s, int open, List<ExtensionRef> found, int depth)
     {
+        if (depth >= MaxNesting)
+        {
+            found.Add(new ExtensionRef(RefKind.Static, null, "{...}"));
+            return;
+        }
+
         var end = FindClosing(s, open);
         if (end < 0) return;                 // 沒有對應的 } —— 壞掉的 XAML，不猜
 
@@ -56,6 +73,7 @@ public static class MarkupExtensions
 
         // 不論外層是不是資源引用，參數裡都可能有
         //（{Binding X, Converter={StaticResource K}} 是最常見的形狀）
+        var searchFrom = afterName;
         foreach (var part in SplitTopLevel(body))
         {
             var seg = part.Trim();
@@ -65,9 +83,15 @@ public static class MarkupExtensions
             var valuePart = eq > 0 ? seg[(eq + 1)..].TrimStart() : seg;
             if (valuePart.Length == 0 || valuePart[0] != '{') continue;
 
-            // 以原字串的位移遞迴，才能切出正確的 Raw
-            var offset = s.IndexOf(valuePart, afterName, StringComparison.Ordinal);
-            if (offset >= 0 && offset < end) ParseExtension(s, offset, found);
+            // 以原字串的位移遞迴，才能切出正確的 Raw。
+            // ⚠ 從上一段的結尾往後找，不要每段都從頭找：參數是照順序切的，一個很長的值裡有幾萬段參數時，
+            //   每段都從頭找就是平方（2026-12-25 資安掃描 F9 的同一個值）。
+            var offset = s.IndexOf(valuePart, searchFrom, StringComparison.Ordinal);
+            if (offset >= 0 && offset < end)
+            {
+                searchFrom = offset + valuePart.Length;
+                ParseExtension(s, offset, found, depth + 1);
+            }
         }
     }
 

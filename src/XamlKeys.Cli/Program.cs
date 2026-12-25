@@ -516,6 +516,11 @@ static string? OutputProblem(string path)
     catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
     { return "not a valid path"; }
 
+    // ⚠ 最後一段是連結就不寫（2026-12-25 資安掃描 F4）：README 的 CI 範例把報告寫在 checkout 裡
+    //   （`xamlkeys . --sarif xamlkeys.sarif`），PR 可以在那個位置放一個連結，寫進去就是寫到連結指的地方
+    //   —— 截斷別的檔、或在別處生一個新檔。掃描端讀檔時一律不跟連結（SourceResolver），寫檔守同一條。
+    //   只看最後一段：路徑中間的資料夾是使用者自己指定的（macOS 的 /tmp 本身就是連結），擋了會誤傷。
+    if (IsLinkItself(full)) return "it is a symbolic link or junction (reports are not written through links)";
     if (Directory.Exists(full)) return "it is a folder, not a file";
     var dir = Path.GetDirectoryName(full);
     if (string.IsNullOrEmpty(dir) || Directory.Exists(dir)) return null;
@@ -538,6 +543,9 @@ static bool WriteAll(List<(string Label, string Path, Func<string> Content)> out
             var existed = File.Exists(path);
             try
             {
+                // 分析跑了一陣子，那段時間裡路徑可能被換成連結：打開之前再看一次（F4，見 OutputProblem）
+                if (IsLinkItself(Path.GetFullPath(path)))
+                    throw new IOException("it is a symbolic link or junction (reports are not written through links)");
                 opened.Add((new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None),
                             path, !existed, content));
             }
@@ -580,10 +588,42 @@ static bool WriteAll(List<(string Label, string Path, Func<string> Content)> out
     }
 }
 
+/// <summary>
+/// 掃描根底下自動撿到的設定檔。
+/// </summary>
+/// <remarks>
+/// ⚠ 2026-12-25 資安掃描 F31（與 F43）：這個檔是被掃的 repo 放的，PR 可以把它做成連結 —— 以前 File.Exists 與
+///   ReadAllText 都跟著連結走（Windows 上指到 \\主機\分享 會送出 NTLM；解析錯誤的訊息還會帶出目標檔的片段）。
+///   現在跟合併路徑走同一道檢查（<see cref="SourceResolver.IsPlainPathUnder"/>）：是連結、或根到它之間有一段是連結，
+///   就 exit 2 並說明 —— 不是默默不用：設定檔可能在收緊門檻，默默跳過會讓結果變寬（憲法第 2 條）。
+///   用 <c>--config</c> 指名的檔照舊（那是使用者自己的決定）。
+/// </remarks>
 static string? DefaultConfigIn(string root)
 {
-    var p = Path.Combine(root, Config.DefaultFileName);
+    var fullRoot = Path.GetFullPath(root);
+    var p = Path.Combine(fullRoot, Config.DefaultFileName);
+    if (!SourceResolver.IsPlainPathUnder(fullRoot, p))
+        throw new ConfigException(
+            $"'{Config.DefaultFileName}' in the scanned folder is a symbolic link or junction (or sits under one); " +
+            "it is not read through links. Pass the file with --config if you mean to use it");
     return File.Exists(p) ? p : null;
+}
+
+/// <summary>這一段自己是不是連結（符號連結或目錄接合點）—— 只讀它自己的連結資料，不跟過去。讀不到就當成不是（交給開檔去報錯）。</summary>
+/// <remarks>
+/// ⚠ 看 <c>LinkTarget</c>，不看 ReparsePoint 屬性：OneDrive「需要時下載」的檔也帶那個屬性，但它不是指到別處的連結 ——
+///   用屬性判的話，報告寫在 OneDrive 資料夾裡的人每一次都會被擋。
+/// </remarks>
+static bool IsLinkItself(string full)
+{
+    try
+    {
+        return new FileInfo(full).LinkTarget is not null || new DirectoryInfo(full).LinkTarget is not null;
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+    {
+        return false;
+    }
 }
 
 /// <summary>旗標的值：必填，且不得以 - 開頭 —— 否則 `--json --msbuild` 會把下一個旗標吃成路徑。</summary>

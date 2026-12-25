@@ -18,11 +18,9 @@ public sealed class ScopeEngine
     private readonly IReadOnlyList<ThemeSide> _sides;
     private readonly int[] _appScope;
 
-    /// <summary>每本字典的「查找順序」快取：第一個命中的就是贏家。
-    /// ⚠ 另外存一份依鍵名分組的索引：ScreenToGif 有 45,054 個鍵、5,509 個引用，
-    /// 每次查找都線性掃過 order 是 2.5 億次比對（實測 8.5 秒）。
-    /// ByKey 的每個 list 維持 order 的先後，所以語意完全一樣。</summary>
-    private readonly Dictionary<int, Scope> _cache = [];
+    // ⚠ 查找不線性掃過鍵：ScreenToGif 有 45,054 個鍵、5,509 個引用，每次查找都線性掃過是 2.5 億次比對（實測 8.5 秒）。
+    //   以前的做法是替每本字典快取一份攤平的順序＋依鍵名分組的索引；2026-12-25 起改成每本字典只索引**自己的**鍵
+    //   （OwnKeysOf），查找時沿合併圖走（見 Lookup 的說明）。
 
     private sealed record Scope(
         List<KeyDefinition> Order,
@@ -62,20 +60,36 @@ public sealed class ScopeEngine
     /// ⚠ 不能從 chain[0] 推：畫面檔常常沒有自己的 &lt;X.Resources&gt;，鏈是空的 ——
     /// 而那正是最常見的情形。推不出來就只好接全樹的 Application 作用域，
     /// 於是別的專案合併的一本看不到的字典會污染這裡（實測 wpfui）。</param>
+    /// <remarks>
+    /// ⚠ 2026-12-25 資安掃描 F34：以前替每一本被問到的字典把它合併進來的**全部**鍵攤平成一份清單＋索引、一直留著。
+    ///   一條 L 層的合併鏈上每一層都有引用時，那是 L²/2 份 —— 幾百 KB 的巢狀 XAML 就要好幾 GB。
+    ///   現在沿著合併圖走（跟攤平時同一個順序：自己的鍵 → 合併進來的，依方言的順序），第一個命中就停；
+    ///   每本字典只留**自己的**鍵的索引（總量就是鍵的總數）。
+    ///   「已經走過」整次查找共用一份：鏈上後面的作用域再碰到同一本字典時，它（連同它合併的）剛剛已經找過、沒找到，
+    ///   而它的第一個讀不到的合併如果有，那時就已經記下來了 —— 所以答案跟以前逐一攤平完全一樣，只是不重走。
+    /// </remarks>
     public LookupResult Lookup(string key, IReadOnlyList<int> chain, ThemeSide side, string? projectDir = null)
     {
         string? firstExternal = null;
+        var visited = new HashSet<int>();
 
         foreach (var id in EffectiveChain(chain, projectDir))
         {
-            var scope = OrderFor(id);
+            string? scopeExternal = null;
+            foreach (var d in Walk(id, visited))
+            {
+                if (d.Node is null)
+                {
+                    scopeExternal ??= d.External;
+                    continue;
+                }
+                if (OwnKeysOf(d.Node).TryGetValue(key, out var candidates))
+                    foreach (var def in candidates)          // 自己的鍵照宣告順序
+                        if (SideMatches(def, side))
+                            return new LookupResult(LookupStatus.Found, def);
+            }
 
-            if (scope.ByKey.TryGetValue(key, out var candidates))
-                foreach (var def in candidates)          // 已經是查找順序
-                    if (SideMatches(def, side))
-                        return new LookupResult(LookupStatus.Found, def);
-
-            if (firstExternal is null && scope.Externals.Count > 0) firstExternal = scope.Externals[0];
+            if (firstExternal is null && scopeExternal is not null) firstExternal = scopeExternal;
         }
 
         return firstExternal is not null
@@ -83,9 +97,28 @@ public sealed class ScopeEngine
             : new LookupResult(LookupStatus.NotFound);
     }
 
-    /// <summary>規則 108：整條查找鏈上所有讀不到的合併（Lookup 只回報第一個）。</summary>
-    public IEnumerable<string> ExternalsIn(IReadOnlyList<int> chain, string? projectDir = null) =>
-        EffectiveChain(chain, projectDir).SelectMany(id => OrderFor(id).Externals);
+    /// <summary>規則 108：整條查找鏈上所有讀不到的合併（Lookup 只回報第一個）。同一本字典只走一次（呼叫端只拿它當集合用）。</summary>
+    public IEnumerable<string> ExternalsIn(IReadOnlyList<int> chain, string? projectDir = null)
+    {
+        var visited = new HashSet<int>();
+        foreach (var id in EffectiveChain(chain, projectDir))
+            foreach (var d in Walk(id, visited))
+                if (d.Node is null) yield return d.External!;
+    }
+
+    private readonly Dictionary<int, Dictionary<string, List<KeyDefinition>>> _ownKeys = [];
+
+    private Dictionary<string, List<KeyDefinition>> OwnKeysOf(ResourceDictionaryNode d)
+    {
+        if (_ownKeys.TryGetValue(d.Id, out var byKey)) return byKey;
+        byKey = new Dictionary<string, List<KeyDefinition>>(StringComparer.Ordinal);
+        foreach (var k in d.OwnKeys)
+        {
+            if (!byKey.TryGetValue(k.Key, out var list)) byKey[k.Key] = list = [];
+            list.Add(k);
+        }
+        return _ownKeys[d.Id] = byKey;
+    }
 
     /// <summary>真正的查找鏈：元素自己的作用域 → …→ 檔案根 → **同一個專案的** Application.Resources。
     ///
@@ -126,13 +159,14 @@ public sealed class ScopeEngine
         return defSide == ThemeSide.Neutral || defSide == side;
     }
 
+    /// <summary>一本字典攤平的查找順序。**不快取**：只有 <see cref="DuplicatesIn"/> 用，而它對每本根字典只問一次。</summary>
     private Scope OrderFor(int dictId)
     {
-        if (_cache.TryGetValue(dictId, out var cached)) return cached;
-
         var order = new List<KeyDefinition>();
         var externals = new List<string>();
-        Walk(dictId, [], order, externals);
+        foreach (var d in Walk(dictId, []))
+            if (d.Node is { } node) order.AddRange(node.OwnKeys);
+            else externals.Add(d.External!);
 
         var byKey = new Dictionary<string, List<KeyDefinition>>(StringComparer.Ordinal);
         foreach (var d in order)
@@ -141,32 +175,72 @@ public sealed class ScopeEngine
             list.Add(d);
         }
 
-        var entry = new Scope(order, byKey, externals);
-        _cache[dictId] = entry;
-        return entry;
+        return new Scope(order, byKey, externals);
     }
 
-    private void Walk(int dictId, HashSet<int> visited, List<KeyDefinition> order, List<string> externals)
+    /// <summary>
+    /// 從一本字典沿合併邊走：先給字典自己（Node），再依方言的順序給它合併進來的 —— 讀不到的那一條給 External。
+    /// 走過的（<paramref name="visited"/>）不再走。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 用自己的堆疊，不遞迴（2026-12-25 資安掃描 F29）：合併鏈的長度是被掃的 repo 決定的（每個檔最多 511 層行內字典，
+    ///   檔與檔之間再用 Source= 接下去），一層一個 stack frame 的話，幾個小檔就讓行程 stack overflow —— 那個例外接不住，
+    ///   行程直接死掉、退出碼不在 0–3。XamlScanner.MaxElementDepth 擋的是同一種死法，只是在元素樹上。
+    ///   順序跟遞迴版完全一樣（先序：自己 → 第一個合併的整棵 → 第二個…）。
+    /// </remarks>
+    private IEnumerable<(ResourceDictionaryNode? Node, string? External)> Walk(int dictId, HashSet<int> visited)
     {
+        var stack = new Stack<IEnumerator<MergedReference>>();
+        try
+        {
+            if (Enter(dictId) is { } first)
+            {
+                yield return (first, null);
+                stack.Push(MergedInOrder(first).GetEnumerator());
+            }
+
+            while (stack.Count > 0)
+            {
+                var top = stack.Peek();
+                if (!top.MoveNext())
+                {
+                    top.Dispose();
+                    stack.Pop();
+                    continue;
+                }
+
+                var m = top.Current;
+                if (m.ResolvedDictionaryId is not { } id)
+                {
+                    yield return (null, m.RawSource);
+                    continue;
+                }
+                if (Enter(id) is { } child)
+                {
+                    yield return (child, null);
+                    stack.Push(MergedInOrder(child).GetEnumerator());
+                }
+            }
+        }
+        finally
+        {
+            while (stack.Count > 0) stack.Pop().Dispose();
+        }
+
         // ⚠ 字典互相合併會成環（A 合併 B、B 合併 A）。visited 同時也避免同一本被合併兩次時
         //    它的鍵出現兩份，被誤判成自己蓋自己。
-        if (!visited.Add(dictId)) return;
-        if (!_byId.TryGetValue(dictId, out var d)) return;
+        ResourceDictionaryNode? Enter(int id) =>
+            visited.Add(id) && _byId.TryGetValue(id, out var d) ? d : null;
+    }
 
-        order.AddRange(d.OwnKeys);
-
-        // ⚠ 方言是**每本字典自己的**（跟著它所屬的專案），不是整次掃描一個值。
-        //    一棵樹裡可以同時有 WPF 與 WinUI 專案，而兩者的合併優先序相反。
-        var merged = d.Dialect == XamlDialect.Wpf
+    /// <summary>
+    /// ⚠ 方言是**每本字典自己的**（跟著它所屬的專案），不是整次掃描一個值。
+    ///    一棵樹裡可以同時有 WPF 與 WinUI 專案，而兩者的合併優先序相反。
+    /// </summary>
+    private static IEnumerable<MergedReference> MergedInOrder(ResourceDictionaryNode d) =>
+        d.Dialect == XamlDialect.Wpf
             ? Enumerable.Reverse(d.Merged)      // WPF：後宣告的贏 → 反向先查
             : d.Merged;                          // WinUI：宣告順序先查
-
-        foreach (var m in merged)
-        {
-            if (m.ResolvedDictionaryId is { } id) Walk(id, visited, order, externals);
-            else externals.Add(m.RawSource);
-        }
-    }
 
     /// <summary>某個作用域裡被重複定義、而且「後面那個永遠贏不了」的鍵。依側分開算 ——
     /// Dark 與 Light 各定義一次不是覆蓋，那是正常的雙主題寫法。</summary>

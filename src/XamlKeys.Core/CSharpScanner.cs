@@ -141,19 +141,26 @@ public sealed partial class CSharpScanner
     /// <summary>同上，連建立它的檔所在的專案（判「字典類別在程式裡被 new 出來」要限相關專案）。</summary>
     public HashSet<(string Class, string? Project)> ClassesCreatedInCodeByProject { get; } = [];
 
+    /// <remarks>
+    /// ⚠ 一個檔只掃一趟，把每個「被建立」的位置上的類別名拿去問 <see cref="ClassesToFind"/>。
+    ///   2026-12-25 以前是每個類別名各組一條 regex、各掃一次整個檔：類別名來自 XAML 的 x:Class、
+    ///   檔是 PR 寫的 C#，兩邊都是被掃的 repo 決定的，工作量是兩者的乘積（資安掃描 F3）。
+    ///   類別名一定是識別字（x:Class 的最後一段），所以「完整的一個字、前後不接別的字」跟舊寫法的比對結果一樣；
+    ///   結尾的 <c>(</c>、<c>&gt;</c>、<c>,</c> 用 lookahead 不吃掉 —— <c>Dictionary&lt;A,B&gt;</c> 的 A 與 B 共用那個逗號。
+    /// </remarks>
     private void FindCreatedClasses(string code, string? project)
     {
-        foreach (var c in ClassesToFind)
+        foreach (var m in CreatedClassRegex().Matches(code).Cast<Match>())
         {
-            if (ClassesCreatedInCodeByProject.Contains((c, project)) || !code.Contains(c, StringComparison.Ordinal)) continue;
-            var n = Regex.Escape(c);
-            if (Regex.IsMatch(code, $@"\bnew\s+(?:[\w.]+\.)?{n}\s*[({{]|\btypeof\s*\(\s*(?:[\w.]+\.)?{n}\s*\)|[<,]\s*(?:[\w.]+\.)?{n}\s*[>,]"))
-            {
-                ClassesCreatedInCode.Add(c);
-                ClassesCreatedInCodeByProject.Add((c, project));
-            }
+            var c = m.Groups["c"].Value;
+            if (!ClassesToFind.Contains(c)) continue;
+            ClassesCreatedInCode.Add(c);
+            ClassesCreatedInCodeByProject.Add((c, project));
         }
     }
+
+    [GeneratedRegex(@"\bnew\s+(?:[\w.]+\.)?(?<c>\w+)\s*(?=[({])|\btypeof\s*\(\s*(?:[\w.]+\.)?(?<c>\w+)\s*(?=\))|[<,]\s*(?:[\w.]+\.)?(?<c>\w+)\s*(?=[>,])")]
+    private static partial Regex CreatedClassRegex();
 
     /// <summary>要找「宣告」的型別名（markup 鍵的型別）。只是用到不算 —— dnSpy 用了 SharpTreeView，但它在套件裡。</summary>
     public HashSet<string> TypesToFind { get; } = new(StringComparer.Ordinal);
@@ -168,18 +175,49 @@ public sealed partial class CSharpScanner
 
     /// <summary>規則 108：直接繼承 ResourceDictionary 的類別 → 宣告它的檔裡載入的 XAML 寫明的組件名。</summary>
     public Dictionary<string, HashSet<string>> XamlAssembliesNamedByClass { get; } = new(StringComparer.Ordinal);
+    /// <summary>
+    /// 把這個檔載入的組件記到類別名底下。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 一個檔的組件集合只算一次、而且**共用**（2026-12-25 資安掃描 F20）：同一個檔宣告一百萬個
+    ///   <c>class A : ResourceDictionary</c> 時，以前每宣告一次就把整個集合併一次；類別名都不一樣時每個類別各一份拷貝，
+    ///   記憶體是類別數 × 組件數。現在第一次直接指到這個檔的集合，同一個集合不再併；
+    ///   要併別的檔的集合時才先拷一份（不改到別的類別共用的那份）。
+    /// </remarks>
+    private void AddXamlAssemblies(string cls, HashSet<string> fromThisFile)
+    {
+        if (!XamlAssembliesNamedByClass.TryGetValue(cls, out var set))
+        {
+            XamlAssembliesNamedByClass[cls] = fromThisFile;
+            _sharedAssemblySets.Add(fromThisFile);
+            return;
+        }
+        if (ReferenceEquals(set, fromThisFile)) return;
+        if (_sharedAssemblySets.Contains(set))
+            XamlAssembliesNamedByClass[cls] = set = new HashSet<string>(set, StringComparer.OrdinalIgnoreCase);
+        set.UnionWith(fromThisFile);
+    }
+
+    private readonly HashSet<HashSet<string>> _sharedAssemblySets = new(ReferenceEqualityComparer.Instance);
+
     /// <summary>樹裡宣告過的所有類別短名。</summary>
     public HashSet<string> ClassesDeclared { get; } = new(StringComparer.Ordinal);
     /// <summary>型別別名：<c>using AvApplication = Avalonia.Application;</c> → AvApplication → Application。</summary>
     public Dictionary<string, string> TypeAliases { get; } = new(StringComparer.Ordinal);
 
+    /// <remarks>
+    /// ⚠ 一個檔只掃一趟（2026-12-25 資安掃描 F23）：取出每一個「宣告」後面的名字，再拿去問 <see cref="TypesToFind"/>。
+    ///   以前是每個型別名各組一條 regex 各掃一次，型別名來自被掃的 XAML，工作量是型別數 × C# 大小。
+    ///   宣告後面「完整的一個字」就是被宣告的名字，所以對識別字的型別名兩種寫法結果一樣；
+    ///   XAML 寫得出不是識別字的型別名（<c>Outer+Inner</c>），但 C# 宣告不出那種名字，舊寫法對它也從來沒對上過。
+    /// </remarks>
     private void FindTypes(string code)
     {
         List<string>? namespaces = null;
-        foreach (var t in TypesToFind)
+        var declared = TypeDeclRegex().Matches(code).Select(m => m.Groups["t"].Value).ToHashSet(StringComparer.Ordinal);
+        foreach (var t in declared)
         {
-            if (!code.Contains(t, StringComparison.Ordinal)) continue;
-            if (!Regex.IsMatch(code, $@"(?<![\w])(?:class|struct|record|interface|enum)\s+{Regex.Escape(t)}(?![\w])")) continue;
+            if (!TypesToFind.Contains(t)) continue;
             TypesDeclared.Add(t);
             namespaces ??= NamespaceDeclRegex().Matches(code).Select(m => m.Groups["n"].Value).ToList();
             foreach (var ns in namespaces) QualifiedTypesDeclared.Add($"{ns}.{t}");
@@ -188,17 +226,49 @@ public sealed partial class CSharpScanner
         }
     }
 
+    // ⚠ 名字放在 lookahead 裡、不吃掉：`record struct Foo` 的 record 那一次會擷取到 struct，
+    //   吃掉的話下一次就從 Foo 開始找，struct Foo 那一次比不到。
+    [GeneratedRegex(@"(?<![\w])(?:class|struct|record|interface|enum)\s+(?=(?<t>\w+))")]
+    private static partial Regex TypeDeclRegex();
+
     [GeneratedRegex(@"(?<![\w])namespace\s+(?<n>[\w.]+)")]
     private static partial Regex NamespaceDeclRegex();
 
+    /// <remarks>
+    /// ⚠ 一個檔只切一次字（2026-12-25 資安掃描 F12）：以前是每個要找的字各掃一次整個檔（找不到的字每個檔都重掃），
+    ///   字來自被掃的 XAML，工作量是字數 × C# 大小。「以完整的字出現」＝切出來的某一個字跟它一模一樣，
+    ///   前提是它本身就是一個字（全是 \w）；不是的話（XAML 寫得出來，C# 寫不出來）照舊逐一比對。
+    /// </remarks>
     private void FindWords(string code)
     {
-        foreach (var w in WordsToFind)
+        if (_wordsPartitionedAt != WordsToFind.Count)
         {
-            if (WordsFound.Contains(w) || !code.Contains(w, StringComparison.Ordinal)) continue;
-            if (Regex.IsMatch(code, $@"(?<![\w]){Regex.Escape(w)}(?![\w])")) WordsFound.Add(w);
+            _otherWords = WordsToFind.Where(w => !IsWord(w)).ToList();
+            _wordsPartitionedAt = WordsToFind.Count;
         }
+
+        // 一個檔切出來的字一個一個去問要找的字，不是反過來（要找的字可能比這個檔的字多得多）
+        foreach (Match m in WordRegex().Matches(code))
+            if (WordsToFind.Contains(m.Value)) WordsFound.Add(m.Value);
+
+        // ComponentResourceKey 的 ResourceId 可以不是識別字（"My-Brush"），C# 裡以字串出現 —— 那幾個照舊逐一比
+        foreach (var w in _otherWords)
+            if (!WordsFound.Contains(w) && code.Contains(w, StringComparison.Ordinal)
+                && Regex.IsMatch(code, $@"(?<![\w]){Regex.Escape(w)}(?![\w])"))
+                WordsFound.Add(w);
     }
+
+    private int _wordsPartitionedAt = -1;
+    private List<string> _otherWords = [];
+
+    /// <summary>整串都是 regex 的 <c>\w</c>（字母、數字、底線與 Unicode 的同類）。</summary>
+    private static bool IsWord(string s) => s.Length > 0 && WholeWordRegex().IsMatch(s);
+
+    [GeneratedRegex(@"\w+")]
+    private static partial Regex WordRegex();
+
+    [GeneratedRegex(@"\A\w+\z")]
+    private static partial Regex WholeWordRegex();
     private readonly HashSet<string> _composedSuffixes = new(StringComparer.Ordinal);
     private readonly HashSet<(string Prefix, string Suffix)> _composedNames = [];
 
@@ -243,9 +313,7 @@ public sealed partial class CSharpScanner
             if (m.Groups["b"].Value != "ResourceDictionary") continue;
             xamlAssemblies ??= XamlPathRegex().Matches(code).Cast<Match>()
                 .Select(p => Analyzer.AssemblyOfPath(p.Groups["p"].Value)).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (!XamlAssembliesNamedByClass.TryGetValue(m.Groups["c"].Value, out var set))
-                XamlAssembliesNamedByClass[m.Groups["c"].Value] = set = new(StringComparer.OrdinalIgnoreCase);
-            set.UnionWith(xamlAssemblies);
+            AddXamlAssemblies(m.Groups["c"].Value, xamlAssemblies);
         }
         if (ApplicationClassRegex().IsMatch(code))
             foreach (var m in AppResourcesAddRegex().Matches(code).Cast<Match>())
@@ -259,9 +327,15 @@ public sealed partial class CSharpScanner
         foreach (var m in LiteralLookupRegex().Matches(code).Cast<Match>())
             if (!WriteAfterRegex().IsMatch(code, m.Index + m.Length))
                 readSpans.Add((m.Index, m.Index + m.Length));
+        // ⚠ 兩邊都是照位置排好的（Matches 由前往後、查找彼此不重疊），所以一起往前走就好。
+        //   以前每個字串都從頭掃一次 readSpans：一個檔寫一百萬次 FindResource("a") 就是 10^12 次比對（2026-12-25 資安掃描 F19）。
+        var span = 0;
         foreach (var m in KeyLikeLiteralRegex().Matches(code).Cast<Match>())
-            if (!readSpans.Any(s => m.Index >= s.Start && m.Index < s.End))
-                _namesInCode.Add((m.Groups["s"].Value, project, writer));
+        {
+            while (span < readSpans.Count && readSpans[span].End <= m.Index) span++;
+            if (span < readSpans.Count && m.Index >= readSpans[span].Start) continue;
+            _namesInCode.Add((m.Groups["s"].Value, project, writer));
+        }
         foreach (var m in ComposedSuffixRegex().Matches(code).Cast<Match>())
             _composedSuffixes.Add(m.Groups["s"].Value);
         // 規則 108 一起來的：prefix + "ButtonForeground" —— 用 + 接的固定結尾（Unigram 的 AddAccentButtonPalette(…, "Danger", …)）
@@ -303,12 +377,13 @@ public sealed partial class CSharpScanner
             && !text.Contains("xaml", StringComparison.OrdinalIgnoreCase)) return;   // 含 .axaml
 
         var rel = Rel(file);
+        var lines = new LineIndex(code);
 
         foreach (var m in LiteralLookupRegex().Matches(code).Cast<Match>())
             _references.Add(new KeyReference
             {
                 Key = Unescape(m.Groups["k"].Value),
-                Location = new SourceLocation(rel, LineAt(code, m.Index)),
+                Location = new SourceLocation(rel, lines.At(m.Index)),
                 Kind = RefKind.CSharp,
                 ScopeChain = [],   // 執行期沿真實樹查找，沒有靜態作用域
                 IsWrite = WriteAfterRegex().IsMatch(code, m.Index + m.Length),
@@ -322,7 +397,7 @@ public sealed partial class CSharpScanner
             _references.Add(new KeyReference
             {
                 Key = inner.Contains('.') ? inner[(inner.LastIndexOf('.') + 1)..] : inner,
-                Location = new SourceLocation(rel, LineAt(code, m.Index)),
+                Location = new SourceLocation(rel, lines.At(m.Index)),
                 Kind = RefKind.CSharp,
                 ScopeChain = [],
                 IsWrite = WriteAfterRegex().IsMatch(code, m.Index + m.Length),
@@ -335,7 +410,7 @@ public sealed partial class CSharpScanner
             if (NameofLookupRegex().IsMatch(m.Value)) continue;
             var (prefix, suffix) = ComposedPattern(m.Value);
             _dynamicSites.Add(new DynamicKeySite(
-                new SourceLocation(rel, LineAt(code, m.Index)),
+                new SourceLocation(rel, lines.At(m.Index)),
                 Shorten(m.Value))
             {
                 Prefix = prefix,
@@ -346,7 +421,7 @@ public sealed partial class CSharpScanner
 
         if (_dynamicSites.Count > dynamicBefore)
             foreach (var m in KeyLikeLiteralRegex().Matches(code).Cast<Match>())
-                _literalsNearDynamicLookups.Add((m.Groups["s"].Value, new SourceLocation(rel, LineAt(code, m.Index))));
+                _literalsNearDynamicLookups.Add((m.Groups["s"].Value, new SourceLocation(rel, lines.At(m.Index))));
 
         foreach (var m in XamlPathRegex().Matches(code).Cast<Match>())
             _loadedDictionaryPaths.Add((m.Groups["p"].Value, project));
@@ -506,12 +581,28 @@ public sealed partial class CSharpScanner
         return sb.ToString();
     }
 
-    private static int LineAt(string s, int index)
+    /// <summary>
+    /// 位移 → 行號（從 1 起算）。換行的位置一個檔只找一次，之後每次查都是二分搜尋。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 以前每一次比對都從檔頭數到那個位置（2026-12-25 資安掃描 F1）：一個 20 MB 的檔、五百萬個比對，
+    ///   就是 10^13 次迴圈 —— 一支 PR 就能讓 CI 卡到 job 逾時。結果一模一樣：位移之前有幾個 '\n'，再加一。
+    /// </remarks>
+    internal sealed class LineIndex
     {
-        var line = 1;
-        for (var i = 0; i < index && i < s.Length; i++)
-            if (s[i] == '\n') line++;
-        return line;
+        private readonly List<int> _newlines = [];
+
+        public LineIndex(string s)
+        {
+            for (var i = s.IndexOf('\n'); i >= 0; i = s.IndexOf('\n', i + 1)) _newlines.Add(i);
+        }
+
+        public int At(int index)
+        {
+            // 嚴格小於 index 的換行數：BinarySearch 找不到時回「第一個比它大的」的補數
+            var pos = _newlines.BinarySearch(index);
+            return 1 + (pos >= 0 ? pos : ~pos);
+        }
     }
 
     private static string Unescape(string s) =>
@@ -580,7 +671,9 @@ public sealed partial class CSharpScanner
     private static partial Regex DynamicLookupRegex();
 
     // 長得像鍵名的一般字串字面（不含 $"…" 與 @"…"）。用在 LiteralsNearDynamicLookups。
-    [GeneratedRegex(@"\bclass\s+(?<c>[A-Za-z_]\w*)(?:\s*<[^>{]*>)?(?:\s*:\s*(?:global::)?(?:[\w]+\.)*(?<b>[A-Za-z_]\w*))?")]
+    // ⚠ 型別參數那一段有長度上限（2026-12-25 資安掃描 F21）：沒上限的話，一個沒有 > 也沒有 { 的檔裡
+    //   每一個 `class X<` 都會往後掃到檔尾才放棄，整體是 次數 × 檔長。256 個字遠超過任何真的型別參數清單。
+    [GeneratedRegex(@"\bclass\s+(?<c>[A-Za-z_]\w*)(?:\s*<[^>{]{0,256}>)?(?:\s*:\s*(?:global::)?(?:[\w]+\.)*(?<b>[A-Za-z_]\w*))?")]
     private static partial Regex ClassDeclRegex();
 
     [GeneratedRegex(@"\busing\s+(?<a>[A-Za-z_]\w*)\s*=\s*(?:global::)?(?:[\w]+\.)*(?<t>[A-Za-z_]\w*)\s*;")]
