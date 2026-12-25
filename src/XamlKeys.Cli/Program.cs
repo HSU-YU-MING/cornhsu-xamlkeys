@@ -614,43 +614,49 @@ static string? DefaultConfigIn(string root)
 /// </remarks>
 static string? LinkProblem(string full, string? root)
 {
+    // ⚠ 第六輪的審查：三個路徑一開始就去掉結尾的分隔符號。`xamlkeys link/` 的掃描根留著結尾的 `\` 時，
+    //   下面「外層是不是掃描根」的比較與長度比較都對不上，根自己是連結那一道就被跳過了。
     string? fullRoot = null;
     if (root is not null)
     {
-        try { fullRoot = Path.GetFullPath(root); }
+        try { fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { }
     }
+    var cwd = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Directory.GetCurrentDirectory()));
+    var checkout = fullRoot is null ? null : OutermostCheckout(fullRoot);
 
-    // 掃描根底下、或目前目錄底下（CI 的 checkout：掃 src/、報告寫在 checkout 根的 reports/）—— 那些資料夾都是被掃的分支放的，
-    // 從**比較外層的那一個**開始逐段查。⚠ 提交後的審查兩輪：第一版只把掃描根當成不可信；第二版兩個都看了，
-    // 但在掃描根底下就只從根開始查 —— 目前目錄底下的 src/ 本身是連結、報告寫 src/r.json 就穿過去了。
-    // 兩者外面照舊只查最後一段（macOS 的 /tmp）
-    var cwd = Path.GetFullPath(Directory.GetCurrentDirectory());
-    var inRoot = fullRoot is not null && SourceResolver.IsUnder(fullRoot, full);
-    var inCwd = SourceResolver.IsUnder(cwd, full);
-    if (inRoot || inCwd)
+    // 掃描根底下、目前目錄底下（CI 的 checkout：掃 src/、報告寫在 checkout 根的 reports/）、或 checkout 底下 ——
+    // 那些資料夾都是被掃的分支放的，從**包含這個路徑的最外層那一個**開始逐段查。
+    // ⚠ 提交後的審查六輪：第一版只把掃描根當成不可信；第二版兩個都看了，但在掃描根底下就只從根開始查；
+    //   第四輪補「根自己是連結」；第五輪補 checkout 的根（往上**最外層**有 `.git` 的那一個 —— 不取最近的：
+    //   最近的那個可能是 PR 自己放的 `.git` 檔，把邊界往下拉）；第六輪：報告寫在 checkout 底下、卻不在掃描根也不在目前目錄底下
+    //   （`cd /; xamlkeys /co/src --json /co/reports/r.json`）時也要查，所以 checkout 是第三個容器，不是只用來把外層往上拉。
+    // 三者外面照舊只查最後一段（不知道是誰放的，例如 macOS 的 /tmp）。
+    string? outer = null;
+    foreach (var c in new[] { fullRoot, cwd, checkout })
+        if (c is not null && SourceResolver.IsUnder(c, full) && (outer is null || c.Length < outer.Length))
+            outer = c;
+
+    if (outer is not null)
     {
-        // 兩個都包含這個路徑時，一個一定是另一個的上層：短的那個就是外層
-        var outer = inRoot && (!inCwd || fullRoot!.Length <= cwd.Length) ? fullRoot! : cwd;
-        // ⚠ 第五輪的審查：目前目錄不在 checkout 裡、掃的又是 checkout 深處（`xamlkeys /checkout/a/b/src`）時，
-        //   外層是掃描根，根的上層（PR 放的 a/、a/b/）是連結就沒人查。checkout 的根認得出來：往上**最外層**有 `.git` 的那一個。
-        //   取最外層，不取最近的：最近的那個可能是 PR 自己放的 `.git` 檔（把邊界往下拉、讓上面那段不被查）。
-        //   找不到 `.git` 就照舊（不知道根的上層是誰放的，例如 macOS 的 /tmp）。
-        if (fullRoot is not null && OutermostCheckout(fullRoot) is { } checkout
-            && SourceResolver.IsUnder(checkout, full) && checkout.Length < outer.Length)
-            outer = checkout;
-        // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡），逐段查是從根「之後」開始的，
-        //   根自己（checkout 裡的 src/，PR 可以把它換成接合點）沒人查。根的上層照舊不查 —— 那些不知道是誰放的（macOS 的 /tmp）。
-        if (outer == fullRoot && IsLinkItself(Path.TrimEndingDirectorySeparator(fullRoot)))
+        // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡、也找不到 `.git`），逐段查是從根「之後」開始的，
+        //   根自己（PR 可以把它換成接合點）沒人查。根的上層照舊不查。
+        if (string.Equals(outer, fullRoot, PathComparison()) && IsLinkItself(fullRoot!))
             return "the scanned folder is itself a symbolic link or junction (reports are not written through links; write the report outside it)";
+        var where = string.Equals(outer, fullRoot, PathComparison()) ? "it is inside the scanned folder"
+                  : string.Equals(outer, cwd, PathComparison()) ? "it is inside the working directory"
+                  : "it is inside the checkout";
         return SourceResolver.IsPlainPathUnder(outer, full)
             ? null
-            : (outer == fullRoot ? "it is inside the scanned folder" : outer == cwd ? "it is inside the working directory" : "it is inside the checkout") +
-              " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
+            : where + " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
     }
 
     return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
 }
+
+/// <summary>路徑比較跟著檔案系統走（同 SourceResolver）：Windows／macOS 不分大小寫，其他分。</summary>
+static StringComparison PathComparison() =>
+    OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
 /// <summary>這一段自己是不是連結（符號連結或目錄接合點）—— 只讀它自己的連結資料，不跟過去。讀不到就當成不是（交給開檔去報錯）。</summary>
 /// <remarks>

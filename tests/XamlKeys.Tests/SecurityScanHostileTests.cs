@@ -344,6 +344,45 @@ public class SecurityScanHostileTests : IDisposable
     }
 
     [Fact]
+    public void F4_a_report_beside_the_scan_root_in_the_checkout_does_not_go_through_a_link()
+    {
+        // 提交後的審查（第六輪）：報告在 checkout 底下、卻不在掃描根也不在目前目錄底下（`cd /; xamlkeys /co/src --json /co/reports/r.json`），
+        // 以前只查最後一段，PR 把 reports/ 換成接合點就寫穿過去。
+        Directory.CreateDirectory(Path.Combine(_dir.FullName, ".git"));
+        Put(Path.Combine("src", "Main.xaml"), Healthy);
+        Put(Path.Combine("src", "App.csproj"), WinExe);
+        var target = Directory.CreateDirectory(Path.Combine(_outside.FullName, "reports-target"));
+        if (!TryDirLink(Path.Combine(_dir.FullName, "reports"), target.FullName)) return;
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_outside.FullName, "cwd"));
+
+        var (exit, _, err) = CliIn(elsewhere.FullName, Path.Combine(_dir.FullName, "src"), "--json", Path.Combine(_dir.FullName, "reports", "r.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("inside the checkout", err);
+        Assert.False(File.Exists(Path.Combine(target.FullName, "r.json")));
+    }
+
+    [Fact]
+    public void F4_a_trailing_separator_on_a_linked_scan_root_does_not_skip_the_check()
+    {
+        // 提交後的審查（第六輪）：`xamlkeys src/` 留著結尾的分隔符號、而 src 是接合點、指到一個有 .git 的資料夾 ——
+        // 「外層是不是掃描根」的比較對不上，根自己是連結那一道就被跳過了。
+        var real = Directory.CreateDirectory(Path.Combine(_outside.FullName, "real-src"));
+        Directory.CreateDirectory(Path.Combine(real.FullName, ".git"));
+        File.WriteAllText(Path.Combine(real.FullName, "Main.xaml"), Healthy);
+        File.WriteAllText(Path.Combine(real.FullName, "App.csproj"), WinExe);
+        var root = Path.Combine(_dir.FullName, "src");
+        if (!TryDirLink(root, real.FullName)) return;
+        var elsewhere = Directory.CreateDirectory(Path.Combine(_outside.FullName, "cwd"));
+
+        var (exit, _, err) = CliIn(elsewhere.FullName, root + Path.DirectorySeparatorChar, "--json", Path.Combine(root, "r.json"));
+
+        Assert.Equal(2, exit);
+        Assert.Contains("scanned folder is itself a symbolic link or junction", err);
+        Assert.False(File.Exists(Path.Combine(real.FullName, "r.json")));
+    }
+
+    [Fact]
     public void F4_a_plain_checkout_scanned_from_elsewhere_is_still_written()
     {
         Directory.CreateDirectory(Path.Combine(_dir.FullName, ".git"));
