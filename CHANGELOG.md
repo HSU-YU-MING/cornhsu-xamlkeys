@@ -7,7 +7,7 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-26
 
 2026-12-24 全面稽核找到的問題，一次修完。
 
