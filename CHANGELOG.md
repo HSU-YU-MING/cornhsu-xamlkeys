@@ -7,6 +7,24 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
+## Unreleased
+
+### Upgrading
+- **Action：`working-directory` 進不去（資料夾不存在）改成錯誤註記，最後的 Enforce gate 那一步 exit 2**，
+  跟穿過連結同一條路。以前是 runner 自己切不進去、Run audit 那一步直接失敗。
+- **Action：`working-directory` 穿過 checkout 裡的連結，改在 Run audit 那一步拒絕**（錯誤註記、不跑稽核、
+  Enforce gate exit 2），不再是 Validate inputs 那一步 exit 2。註記的字也換了：
+  `working-directory goes through a symbolic link or junction (<那一段>)`。沒有連結的 working-directory 什麼都不變。
+
+### Security
+- **Action 先查 `working-directory` 有沒有穿過連結、查完才進去。** 0.8.0 的 Run audit 寫了 `working-directory:`，
+  runner 在那一步的腳本開始之前就已經切進那個資料夾 —— 跟著連結走，連結指到網路分享時，Windows runner
+  就連過去、交出這台機器的憑證。0.8.0 的檢查放在前面的 Validate inputs，但只認相對路徑與照字面落在 workspace
+  底下的絕對路徑：在 Windows 上大小寫寫得不一樣（`d:\a\…` 對 `D:\a\…`）、或寫成 Git Bash 的 `/d/a/…`，
+  整段就跳過，runner 照樣跟著連結切進去。現在那一步從 workspace 開始，逐段問每一段是不是連結
+  （`..`、重複斜線、反斜線、絕對路徑都照實際走到的那一段算；Windows、macOS 比對不分大小寫），查完才自己 `cd`。
+  形狀與 XamlContrast 的 Action 相同。
+
 ## [0.8.0] - 2026-12-26
 
 2026-12-26 攻擊面分析找到的問題。

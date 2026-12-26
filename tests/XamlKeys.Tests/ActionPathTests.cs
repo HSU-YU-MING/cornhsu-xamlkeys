@@ -165,27 +165,29 @@ public class ActionPathTests
         }
     }
 
-    // ⚠ 2026-12-26 攻擊面分析 F304：PR 把 working-directory 那個資料夾換成連結，Run audit 那一步就在連結指到的地方跑 ——
-    //   行程的目前目錄是實體路徑，CLI 認不出它是從 checkout 連出去的。Validate inputs（目前目錄是 workspace）逐段查。
+    // ⚠ 2026-12-26 攻擊面分析 F304：PR 把 working-directory 那個資料夾換成連結，整次掃描就從連結指到的地方開始 ——
+    //   行程的目前目錄是實體路徑，CLI 認不出它是從 checkout 連出去的。Run audit 從 workspace 開始、逐段問 -L、查完才 cd。
+    //   0.8.0 是在 Validate inputs 查（只認相對路徑與照字面落在 workspace 底下的絕對路徑），這裡改成 Run audit 那一道。
+    //   拒絕時 step 自己不失敗：exit=2 寫進 output，交給最後的 Enforce gate（中間幾步走「CLI exit 2、沒有報告」那條路）。
     //   目錄接合點在 Windows 上不需要權限，Git Bash 的 -L 認得它，所以本機也真的跑得到。
     [Theory]
     [InlineData("app", true)]
     [InlineData("app/sub", true)]
     [InlineData("./plain/../app/", true)]
-    [InlineData("{workspace}/app", true)]          // workspace 底下的絕對路徑
+    [InlineData("plain//..//app//sub", true)]       // 照字面寫得不一樣、走到的是同一個連結
+    [InlineData("{workspace}/app", true)]           // workspace 底下的絕對路徑
     [InlineData("plain", false)]
     [InlineData("plain/sub", false)]
     [InlineData(".", false)]
-    [InlineData("../outside-link", false)]         // checkout 外面的連結：照舊
-    public void The_validate_step_refuses_a_working_directory_through_a_link_in_the_checkout(string workingDirectory, bool refused)
+    [InlineData("", false)]
+    [InlineData("../outside-link", false)]          // checkout 外面的連結：照舊
+    public void The_audit_step_refuses_a_working_directory_through_a_link_in_the_checkout(string workingDirectory, bool refused)
     {
-        var temp = Directory.CreateTempSubdirectory("xk-validate").FullName;
+        var temp = Directory.CreateTempSubdirectory("xk-workdir").FullName;
         var links = new List<string>();
         try
         {
-            string Unix(string p) => p.Replace('\\', '/');
             var workspace = Directory.CreateDirectory(Path.Combine(temp, "workspace")).FullName;
-            var runnerTemp = Directory.CreateDirectory(Path.Combine(temp, "runner-temp")).FullName;
             var target = Directory.CreateDirectory(Path.Combine(temp, "elsewhere", "sub")).Parent!.FullName;
             Directory.CreateDirectory(Path.Combine(workspace, "plain", "sub"));
             foreach (var link in new[] { Path.Combine(workspace, "app"), Path.Combine(temp, "outside-link") })
@@ -193,38 +195,184 @@ public class ActionPathTests
                 if (!TryDirLink(link, target)) return;   // 這台機器建不了連結
                 links.Add(link);
             }
-            var script = Path.Combine(temp, "step.sh");
-            File.WriteAllText(script, Script("Validate inputs"));
 
-            var (exit, output) = RunInstallStep(Unix(script), workspace, new()
-            {
-                ["RUNNER_TEMP"] = Unix(runnerTemp),
-                ["GITHUB_WORKSPACE"] = Unix(workspace),
-                ["XK_ROOT"] = ".",
-                ["XK_WORKDIR"] = workingDirectory.Replace("{workspace}", Unix(workspace)),
-                ["XK_VERSION"] = "",
-                ["XK_CONFIG"] = "",
-                ["XK_BASELINE"] = "",
-                ["XK_FAIL_ON"] = "",
-                ["XK_MIN_COVERAGE"] = "",
-                ["XK_COMMENT"] = "true",
-                ["XK_UPLOAD_REPORT"] = "true",
-                ["XK_SARIF"] = "false",
-                ["XK_ARTIFACT_NAME"] = "xamlkeys-report",
-            });
-
+            var run = RunAudit(workspace, workingDirectory.Replace("{workspace}", workspace.Replace('\\', '/')));
+            Assert.True(run.Exit == 0, run.ToString());   // 兩種情況 step 都不失敗
             if (refused)
             {
-                Assert.True(exit == 2, output);
-                Assert.Contains("working-directory must not be, or go through, a symbolic link or junction inside the checkout", output);
+                Assert.Contains("::error title=XamlKeys::working-directory goes through a symbolic link or junction (app)", run.Stdout, StringComparison.Ordinal);
+                Assert.DoesNotContain("::stop-commands::", run.Stdout, StringComparison.Ordinal);   // 稽核根本沒跑
+                Assert.Null(run.Pwd);
+                Assert.Equal("exit=2\n", run.Output);
             }
-            else Assert.True(exit == 0, output);
+            else
+            {
+                Assert.DoesNotContain("::error", run.Stdout, StringComparison.Ordinal);
+                Assert.NotNull(run.Pwd);
+                Assert.Equal("exit=0\n", run.Output);
+            }
         }
         finally
         {
             foreach (var link in links) Directory.Delete(link);   // 拿掉連結本身，不碰它指到的地方
             try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
         }
+    }
+
+    // 絕對路徑也要查（XamlContrast 提交後的兩輪安全審查）：workflow 寫 github.workspace 加 /app 是常見寫法。
+    // 0.8.0 那一道照字面比前綴：Windows 上大小寫不同、或寫成 Git Bash 的 /d/… 就整段跳過。
+    // Windows、macOS 不分大小寫（runner 給的 RUNNER_OS），.. 繞回來、重複斜線、反斜線都要走到同一個連結
+    [Fact]
+    public void An_absolute_working_directory_inside_the_workspace_is_checked_too()
+    {
+        var temp = Directory.CreateTempSubdirectory("xk-workdir-abs").FullName;
+        var app = "";
+        try
+        {
+            var workspace = Directory.CreateDirectory(Path.Combine(temp, "workspace")).FullName;
+            Directory.CreateDirectory(Path.Combine(workspace, "real", "sub"));
+            app = Path.Combine(workspace, "app");
+            if (!TryDirLink(app, Path.Combine(workspace, "real"))) { app = ""; return; }
+            var os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
+
+            var shapes = new List<string>
+            {
+                Path.Combine(workspace, "app", "sub"),
+                Path.Combine(workspace, "real", "..", "app", "sub"),
+                workspace.Replace('\\', '/') + "//app//sub",
+                workspace.Replace('\\', '/') + "/./app/./sub/",
+            };
+            if (OperatingSystem.IsWindows())
+            {
+                shapes.Add(Path.Combine(workspace, "app", "sub").ToUpperInvariant());   // 前綴不分大小寫
+                var unix = workspace.Replace('\\', '/');
+                shapes.Add("/" + char.ToLowerInvariant(unix[0]) + unix[2..] + "/app/sub");   // Git Bash 的 /c/…
+            }
+            foreach (var shape in shapes)
+            {
+                var r = RunAudit(workspace, shape, os);
+                Assert.True(r.Output == "exit=2\n", $"{shape}:\n{r}");
+                Assert.Contains("::error title=XamlKeys::working-directory goes through a symbolic link or junction (app)", r.Stdout,
+                    StringComparison.OrdinalIgnoreCase);   // 路徑照輸入的寫法印（Windows 上大寫的那一格是大寫）
+            }
+
+            var real = RunAudit(workspace, Path.Combine(workspace, "real", "sub"), os);
+            Assert.DoesNotContain("::error", real.Stdout, StringComparison.Ordinal);
+            Assert.Equal("exit=0\n", real.Output);
+
+            var elsewhere = Directory.CreateDirectory(Path.Combine(temp, "elsewhere")).FullName;   // 真的在 workspace 外面：不歸這一格管
+            Assert.Equal("exit=0\n", RunAudit(workspace, elsewhere, os).Output);
+        }
+        finally
+        {
+            if (app != "") Directory.Delete(app);
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    // XamlContrast 2.6.0 發版後的自動安全審查（四件套同一個洞）：step 寫了 working-directory: 的話，runner 在腳本開始之前
+    // 就切進那個資料夾，連結檢查變成「先用、後查」（連結指到網路分享時，Windows runner 在檢查之前就連出去了）。
+    // 這裡的 harness 不照 working-directory: 切資料夾，所以先用、後查跑不出差別 —— 只能釘住寫法：
+    // Run audit 不准有那一行，資料夾由腳本在檢查之後自己 cd 進去
+    [Fact]
+    public void The_audit_step_enters_the_working_directory_only_after_the_link_check()
+    {
+        Assert.DoesNotMatch(new Regex(@"^      working-directory:", RegexOptions.Multiline), StepBlock("Run audit"));
+        var script = Script("Run audit");
+        var check = script.IndexOf("if [ -L \"$p\" ]", StringComparison.Ordinal);
+        var enter = script.IndexOf("cd -- \"$XK_WORKDIR\"", StringComparison.Ordinal);
+        var stop = script.IndexOf("echo \"::stop-commands::", StringComparison.Ordinal);
+        Assert.True(check > 0 && enter > check, "the cd into working-directory must come after the link walk");
+        Assert.True(stop > enter, "the link walk must come before ::stop-commands:: (its annotation would be ignored otherwise)");
+
+        var temp = Directory.CreateTempSubdirectory("xk-workdir-cd").FullName;
+        try
+        {
+            var workspace = Directory.CreateDirectory(Path.Combine(temp, "workspace")).FullName;
+            Directory.CreateDirectory(Path.Combine(workspace, "app", "sub"));
+            var real = RunAudit(workspace, "app/sub");
+            Assert.Equal("exit=0\n", real.Output);
+            Assert.EndsWith("/app/sub", real.Pwd, StringComparison.Ordinal);   // 稽核照舊在 working-directory 裡跑
+
+            var missing = RunAudit(workspace, "no/such/folder");
+            Assert.True(missing.Exit == 0, missing.ToString());   // 同連結那一格：step 不失敗，exit=2 交給 Enforce gate
+            Assert.Contains("::error title=XamlKeys::working-directory does not exist or cannot be entered", missing.Stdout, StringComparison.Ordinal);
+            Assert.DoesNotContain("::stop-commands::", missing.Stdout, StringComparison.Ordinal);
+            Assert.Null(missing.Pwd);
+            Assert.Equal("exit=2\n", missing.Output);
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>Pwd：stub 的 xamlkeys 被呼叫時的目前目錄（沒被呼叫是 null）；Output：GITHUB_OUTPUT 的內容。</summary>
+    private sealed record AuditRun(int Exit, string Stdout, string Stderr, string Output, string? Pwd)
+    {
+        public override string ToString() => $"exit {Exit}\n--- stdout\n{Stdout}\n--- stderr\n{Stderr}\n--- GITHUB_OUTPUT\n{Output}";
+    }
+
+    /// <summary>
+    /// 用 bash 跑 Run audit 那一步（xamlkeys 換成記下目前目錄、exit 0 的 stub）。工作目錄 = workspace：
+    /// 那一步沒寫 working-directory:，composite step 就是從 workspace 開始。RUNNER_OS 只在給了的時候設（CI 上繼承來的拿掉）。
+    /// </summary>
+    private static AuditRun RunAudit(string workspace, string workingDirectory, string? runnerOs = null)
+    {
+        var temp = Directory.CreateTempSubdirectory("xk-audit").FullName;
+        try
+        {
+            string Unix(string p) => p.Replace('\\', '/');
+            string? Text(string name) => Path.Combine(temp, name) is var f && File.Exists(f) ? File.ReadAllText(f).Replace("\r\n", "\n") : null;
+            var script = Path.Combine(temp, "step.sh");
+            File.WriteAllText(script, """
+                xamlkeys() {
+                  pwd > "$RUNNER_TEMP/xk-pwd"
+                  return 0
+                }
+
+                """.Replace("\r\n", "\n") + Script("Run audit"));
+
+            var psi = new ProcessStartInfo(BashPath())
+            {
+                WorkingDirectory = workspace,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+                UseShellExecute = false,
+            };
+            foreach (var a in new[] { "--noprofile", "--norc", "-eo", "pipefail", Unix(script) }) psi.ArgumentList.Add(a);
+            psi.Environment["RUNNER_TEMP"] = Unix(temp);
+            psi.Environment["GITHUB_WORKSPACE"] = Unix(workspace);
+            psi.Environment["GITHUB_OUTPUT"] = Unix(Path.Combine(temp, "github-output"));
+            psi.Environment.Remove("RUNNER_OS");
+            if (runnerOs is not null) psi.Environment["RUNNER_OS"] = runnerOs;
+            psi.Environment["XK_ROOT"] = ".";
+            psi.Environment["XK_CONFIG"] = "";
+            psi.Environment["XK_BASELINE"] = "";
+            psi.Environment["XK_FAIL_ON"] = "";
+            psi.Environment["XK_MIN_COVERAGE"] = "";
+            psi.Environment["XK_SARIF"] = "false";
+            psi.Environment["XK_WORKDIR"] = workingDirectory;
+            using var p = Process.Start(psi)!;
+            var stdout = p.StandardOutput.ReadToEndAsync();
+            var stderr = p.StandardError.ReadToEndAsync();
+            Assert.True(p.WaitForExit(30_000), "bash did not finish within 30 seconds");
+            return new AuditRun(p.ExitCode, stdout.Result.Replace("\r\n", "\n"), stderr.Result, Text("github-output") ?? "", Text("xk-pwd")?.Trim());
+        }
+        finally
+        {
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>step 從 `- name:` 到下一個 `- name:` 的整段 YAML（含 shell:、env: 那些 runner 讀的欄位）。</summary>
+    private static string StepBlock(string step)
+    {
+        var m = Regex.Match(ActionYml, $@"^    - name: {Regex.Escape(step)}\n(?<body>(?:(?!    - name: ).*\n)*)", RegexOptions.Multiline);
+        Assert.True(m.Success, $"action.yml: step `{step}` not found");
+        return m.Groups["body"].Value;
     }
 
     private static bool TryDirLink(string link, string target)

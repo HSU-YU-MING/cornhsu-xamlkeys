@@ -66,7 +66,8 @@ segment is a symbolic link or junction (or cannot be inspected):
   replaced by a link to another folder on the runner is refused rather than scanned (its key names, paths and parser
   messages would otherwise reach the annotations, the report artifact and the PR comment). The Action also refuses a
   `working-directory` that is, or goes through, a link inside the checkout: once the shell has changed into it, the
-  tool only sees where the link points.
+  tool only sees where the link points. The audit step checks it before it changes into the folder (it does not use
+  the step's `working-directory:`, which would make the runner follow the link first).
 
 **Still followed:** a link outside those three folders — a baseline or recordings kept elsewhere on the machine and
 reached through a link, a report written to `/tmp` on macOS (itself a link), a scan root you point at from outside
