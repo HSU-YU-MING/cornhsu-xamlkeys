@@ -232,11 +232,11 @@ come from the scanned repository).
 
 | Input | Default | What it does |
 |---|---|---|
-| `root` | `.` | folder to scan |
-| `working-directory` | `.` | folder to run in; the paths below are relative to it |
+| `root` | `.` | folder to scan; one that is, or sits under, a symbolic link or junction inside the checkout is refused (exit 2) |
+| `working-directory` | `.` | folder to run in; the paths below are relative to it. A symbolic link or junction inside the checkout is refused (exit 2) |
 | `version` | the tool released with this action version | tool version to install; a newer tool can change the verdict, so the default does not follow NuGet |
 | `config` | `xamlkeys.config.json` in `root` | config file |
-| `baseline` | none | ratchet file: only findings outside it are reported |
+| `baseline` | none | ratchet file: only findings outside it are reported. A path through a symbolic link or junction inside the checkout is refused (exit 2) |
 | `fail-on` | config, else `fail` | `fail` or `warn` |
 | `min-coverage` | config, else 80 | share of merged dictionaries that must resolve (and of XAML files that must parse); below it the job exits 3 |
 | `comment` | `true` | post or update the report as a PR comment (needs `pull-requests: write`; without it that step gets a 403 and is skipped over, the gate still applies) |
@@ -310,7 +310,7 @@ text or a commented-out element, does nothing and is reported:
 
 ## Configuration
 
-`xamlkeys.config.json` next to the scanned folder, or `--config <path>`:
+`xamlkeys.config.json` inside the scanned folder (picked up automatically), or `--config <path>`:
 
 ```json
 {
@@ -335,7 +335,11 @@ is worse than no setting at all.
 vendored copy of a library's themes. Directories outside it are ignored: the tool only reads XAML under the
 root it scans, and the config file is picked up from the repository being scanned, so a path there must not
 be able to reach `\\host\share` or the rest of the machine. A network or device path (`\\host\share`, `//host/share`,
-`\\?\UNC\…`, `\\.\…`, `\??\…`) is refused outright with exit 2.
+`\\?\UNC\…`, `\\.\…`, `\??\…`) is refused outright with exit 2. So is a directory the scan skips -- one that
+`exclude` (or `--exclude`) matches, a built-in skipped folder such as `bin`, a dot folder, or a test folder without
+`includeTests`: its dictionaries would never be read, and the setting would silently do nothing.
+An `exclude` entry that is empty or only whitespace is exit 2, as with `--exclude`: it would match every path, or every
+path with a space in it.
 Every setting is described in [docs/config-schema.md](docs/config-schema.md) (Traditional Chinese).
 
 ## Options
@@ -446,8 +450,9 @@ Two interactions are deliberately blocked or suppressed:
   folder, every baseline entry elsewhere looks like it no longer occurs, and the message would tell you
   to tighten the ratchet — which would delete real debt. It prints why it is staying quiet instead.
 
-An `--only` value that matches no file is **exit 2**: a typo must not turn into a run with no
-findings and a green exit.
+An `--only` value that names no scanned file or folder is **exit 2**: a typo must not turn into a run with no
+findings and a green exit. A scanned file (or a folder holding one) with nothing reported in it is fine: the run reports
+nothing for it and exits 0.
 
 ## Which frameworks it reads
 
@@ -499,7 +504,7 @@ UWP, Uno, Avalonia, .NET MAUI and Xamarin.Forms, about 19,700 XAML files; the li
 | `ComponentResourceKey`, `{x:Static …Key}` | Not string keys | Framework keys (`SystemColors.…Key`, `MenuItem.SeparatorStyleKey`) are recognised: never dangling, and redefining one is not unused. A project's own keys are matched by type and member (or type and `ResourceId`): duplicates, shadowing, out-of-scope use and unused definitions are graded. One that cannot be found stays an unresolved site, never dangling — it may be defined in C# or in another assembly |
 | Dictionaries linked into a project from elsewhere (`<Page Include="..\x.xaml" Link="…">`) | Their merge path does not exist on disk | Resolved through the csproj `Link`, including the `Include="..\X\**\*.axaml"` + `Link="X\%(RecursiveDir)%(Filename)%(Extension)"` shape and properties set in the project file to a literal path, `$(MSBuildThisFileDirectory)` or `GetDirectoryNameOfFileAbove`. A linked file belongs to the projects that link it. Other wildcards and properties cannot be expanded statically and stay external. A file linked into several projects resolves its root-relative merges once |
 | Library projects | Their keys are public API | `unused` and `orphan-dictionary` are not evaluated there |
-| Symlinks and directory junctions | Their contents are skipped | Following them can loop forever when one points at an ancestor |
+| Symlinks and directory junctions | Their contents are skipped | Following them can loop forever when one points at an ancestor. A scan root, `--baseline`, `--screen`, `--expect-fingerprint` or `--expectations` path that is, or goes through, a link inside the scan root, the working directory or the git checkout is refused (exit 2); links outside those are followed as before. See [SECURITY.md](SECURITY.md) |
 | Avalonia custom theme variants (`x:Key="{x:Static …}"`) | Treated as a neutral side | Mutual exclusion still applies, so they never shadow each other |
 
 ## Related tools

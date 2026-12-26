@@ -278,6 +278,9 @@ public static class Report
                         $"-- not reported as unused");
         if (r.UnusedOnlyViaUnused > 0)
             Say($"note: {r.UnusedOnlyViaUnused} of the unused key(s) are referenced only from inside other unused resources");
+        if (r.NearMissHintsSkipped > 0)
+            Say($"note: {r.NearMissHintsSkipped} dangling or unused key(s) got no 'did you mean' suggestion -- " +
+                        $"this tree has too many of them to compare every name (the findings themselves are complete)");
         if (r.KeysMatchingComposedLookups > 0)
             Say($"note: {r.KeysMatchingComposedLookups} key(s) were counted as used because they match a key " +
                         $"that C# composes at runtime (for example $\"Icon{{name}}\")");

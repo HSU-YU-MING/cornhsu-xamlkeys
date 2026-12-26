@@ -121,7 +121,17 @@ public sealed class Config
                         cfg.DialectAutoDetected = false;
                         break;
 
-                    case "exclude": ReadStrings(prop, cfg.Exclude); break;
+                    case "exclude":
+                        // ⚠ 2026-12-26 攻擊面分析 F302：跟 --exclude 同一條規則。比對是「路徑含有這段」：
+                        //   只有空白的值含在每一個帶空格的路徑裡（"Views/Main Window.xaml" 整個離開稽核），
+                        //   而設定檔可以是 PR 帶來的 —— 一個在 review 裡看不見的值把稽核範圍縮掉。
+                        //   空字串以前是默默丟掉（不生效），現在也是 exit 2：寫了一個什麼都不做的排除，該講出來。
+                        if (prop.Value.ValueKind == JsonValueKind.Array &&
+                            prop.Value.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(e.GetString())))
+                            throw new ConfigException(
+                                "exclude entries must be non-empty path fragments (an empty or whitespace-only one would match every path, or every path with a space)");
+                        ReadStrings(prop, cfg.Exclude);
+                        break;
 
                     case "includeTests":
                         if (prop.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))

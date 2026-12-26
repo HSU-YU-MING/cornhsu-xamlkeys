@@ -65,6 +65,51 @@ public static class NearMiss
         return best;
     }
 
+    /// <summary>一次分析的預算（工作單位，見 <see cref="SuggestAll"/>）。二十億：真實專案用得到的是它的零頭
+    /// （語料裡 finding 最多的專案約兩千筆；兩千個鍵 × 一萬個名字 × 二十幾個字約五億，還有四倍的餘裕）。
+    /// 刻意做大的檔最多讓這一步花掉這麼多 —— 2026-12-26 本機 Debug 量到最壞的形狀（等長、逼出編輯距離）每單位約 9 ns，
+    /// 也就是十幾秒，而且不再隨檔案變大（修正前同一個 N = 7,000 的檔兩處各算一次，36 秒，N 再大就是平方地長）。</summary>
+    internal const long DefaultBudget = 2_000_000_000;
+
+    /// <summary>
+    /// 一批鍵各自最像的候選（<see cref="Suggest"/> 的結果，含「沒有」）—— 或者，整批的工作量超過預算時，一個都不算。
+    /// </summary>
+    /// <remarks>
+    /// ⚠ 2026-12-26 攻擊面分析 F101：鍵數 × 候選數是平方，而兩個數字都是被掃的 XAML 決定的 ——
+    ///   一個檔定義 N 個沒人用的鍵、引用 N 個不存在的鍵，就是 2 × N² 次比對，CI 跑到逾時為止。
+    ///   比對前先估：每一個鍵對每一個候選算「1 + 鍵長」個單位（前後綴、前綴與帶狀編輯距離每一對都不超過較短那一側的常數倍），
+    ///   不到 4 個字的鍵不算（<see cref="Suggest"/> 直接回 null）。
+    ///   - 估出來在剩下的預算內：照算，結果跟一個一個呼叫 <see cref="Suggest"/> 一模一樣；
+    ///   - 超過：**這一批全部不算**，回空的字典、在 <see cref="NearMissBudget.Skipped"/> 記下幾個鍵沒有建議。
+    ///   全有或全無是刻意的：算到預算用完為止的話，哪幾個鍵拿得到建議會跟著檔案列舉的順序變。
+    ///   這裡只決定那半句「Did you mean」，不影響任何 finding、等級或退出碼。
+    ///   ⚠ 沒做「依長度與開頭字元建索引、照算」：前綴那條規則讓任意長的候選都可能配上（InverseBoolToVis → …Converter），
+    ///   開頭字元也可能就是打錯的那一個字（`Xrimary` 對 `Primary`）—— 一個能保證跟現在結果完全相同的索引，
+    ///   在刻意做成同長度、同開頭的輸入上照樣退化成平方，最後還是要靠預算。
+    /// </remarks>
+    internal static Dictionary<string, string?> SuggestAll(IReadOnlyCollection<string> keys, IReadOnlyCollection<string> candidates,
+                                                           NearMissBudget budget)
+    {
+        var found = new Dictionary<string, string?>(StringComparer.Ordinal);
+        long cost = 0;
+        foreach (var k in keys)
+        {
+            if (k.Length < 4) continue;
+            cost += (long)candidates.Count * (1 + k.Length);
+            if (cost > budget.Remaining) break;   // 已經超過了，不必再加（也不會溢位）
+        }
+
+        if (cost > budget.Remaining)
+        {
+            budget.Skip(keys.Count(k => k.Length >= 4));
+            return found;
+        }
+
+        budget.Spend(cost);
+        foreach (var k in keys) found[k] = Suggest(k, candidates);
+        return found;
+    }
+
     private static int CommonPrefix(string a, string b)
     {
         var n = Math.Min(a.Length, b.Length);
@@ -139,4 +184,25 @@ public static class NearMiss
 
         return prev[b.Length] <= budget ? prev[b.Length] : -1;
     }
+}
+
+/// <summary>「Did you mean」建議的工作量預算：一次分析一份，懸空與沒人用兩處共用（<see cref="NearMiss.SuggestAll"/>）。</summary>
+internal sealed class NearMissBudget(long units)
+{
+    /// <summary>還剩多少單位。</summary>
+    public long Remaining { get; private set; } = units;
+
+    /// <summary>已經花掉（估出來、照算了）的單位。測試拿它確認工作量有上限，不靠計時。</summary>
+    public long Spent { get; private set; }
+
+    /// <summary>因為超過預算而沒有算建議的鍵名數。</summary>
+    public int Skipped { get; private set; }
+
+    public void Spend(long cost)
+    {
+        Remaining -= cost;
+        Spent += cost;
+    }
+
+    public void Skip(int keys) => Skipped += keys;
 }

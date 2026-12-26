@@ -36,6 +36,11 @@ public sealed class AnalysisResult
             return any;
         }
 
+        // ⚠ 2026-12-26 攻擊面分析 F303：「對得到」是**有掃到的檔**，不是「有東西報出來的檔」。只看報出來的那幾項的話，
+        //   `--only` 指著一個乾淨的檔（剛修好的那一個）會被說成「matched no file」、exit 2 —— 綠燈變成用法錯誤。
+        //   先拿掃到的檔對一次（只標記，不刪任何東西）；剩下對不到的才是打錯字。
+        foreach (var f in ScannedFiles) Here(f);
+
         Findings.RemoveAll(f => !Here(f.Location.File));
         ParseErrors.RemoveAll(e => !Here(e.File));
         UnresolvedSites.RemoveAll(l => !Here(l.File));
@@ -51,6 +56,10 @@ public sealed class AnalysisResult
         // SourceLocation.File 本來就是正斜線相對路徑；使用者在 Windows 上給的 --only 可能用反斜線
         static string Rel(string path) => path.Replace(Path.DirectorySeparatorChar, '/').TrimEnd('/');
     }
+
+    /// <summary>這一次列舉到、交給掃描器的每一個檔（根相對、正斜線）：XAML、C#／C++、專案檔。
+    /// 只給 <see cref="KeepOnly"/> 判斷 <c>--only</c> 的值有沒有對到檔用。</summary>
+    internal List<string> ScannedFiles { get; } = [];
 
     public int XamlFiles { get; set; }
     public int CSharpFiles { get; set; }
@@ -122,6 +131,10 @@ public sealed class AnalysisResult
 
     /// <summary>因為「只被沒人用的資源引用」而連帶判成沒人用的鍵名數（含在 unused 計數裡）。</summary>
     public int UnusedOnlyViaUnused { get; set; }
+
+    /// <summary>懸空或沒人用、卻因為這棵樹太大而沒有算「Did you mean」建議的鍵名數（<see cref="NearMiss.SuggestAll"/> 的預算）。
+    /// 只少了訊息結尾那半句建議，finding 本身照報。主控台的摘要會講出來。</summary>
+    public int NearMissHintsSkipped { get; set; }
     public List<string> ExternalSources { get; } = [];
 
     /// <summary>內容已知的主題合併來源（鍵名有清單）：算進覆蓋率的「解析得到」，見 FrameworkKeys.IsKnownThemeSource。</summary>
@@ -311,7 +324,11 @@ public sealed partial class Analyzer
 
     /// <param name="collectReferences">把全部的引用留在 <see cref="AnalysisResult.CollectedReferences"/>。
     /// 預設關 —— 只有讀畫面查找紀錄的入口需要（它要把紀錄接回原始碼位置）。</param>
-    public static AnalysisResult Run(string root, Config config, bool collectReferences = false)
+    public static AnalysisResult Run(string root, Config config, bool collectReferences = false) =>
+        Run(root, config, collectReferences, NearMiss.DefaultBudget);
+
+    /// <param name="nearMissBudget">「Did you mean」建議的工作量預算（<see cref="NearMiss.SuggestAll"/>）。只有測試會改它。</param>
+    internal static AnalysisResult Run(string root, Config config, bool collectReferences, long nearMissBudget)
     {
         root = Path.GetFullPath(root);
         var result = new AnalysisResult { Root = root, Config = config };
@@ -344,6 +361,8 @@ public sealed partial class Analyzer
         }
         result.Projects = projects.ProjectCount;
         result.ApplicationProjects = projects.ApplicationCount;
+        foreach (var f in xamlFiles.Concat(csFiles).Concat(projFiles))
+            result.ScannedFiles.Add(Path.GetRelativePath(root, f).Replace('\\', '/'));
 
         var resolver = new SourceResolver(root, projFiles, config.ExternalDictionaries);
         var scanner = new XamlScanner(root, resolver);
@@ -505,7 +524,8 @@ public sealed partial class Analyzer
 
         // dialect 傳 null：每本字典用自己專案的方言（AssignDialects 已經設好）
         var engine = new ScopeEngine(dicts, dialect: null, SidesPresent(dicts));
-        var ctx = new Context(root, dicts, projects, scanner.Definitions, allRefs, engine, config, themeEntries);
+        var ctx = new Context(root, dicts, projects, scanner.Definitions, allRefs, engine, config, themeEntries)
+        { HintBudget = new NearMissBudget(nearMissBudget) };
         if (collectReferences) result.CollectedReferences.AddRange(allRefs);
         ctx.ClassOfFile = scanner.ClassOfFile;
         ctx.XamarinFormsFiles = scanner.XamarinFormsFiles;
@@ -741,8 +761,8 @@ public sealed partial class Analyzer
 
         private readonly Dictionary<string, bool> _notALink = SourceResolver.NewLinkCache();
 
-        /// <summary>懸空的鍵 → 最像它的定義名（<see cref="NearMiss.Suggest"/> 的結果，含「沒有」）。</summary>
-        public Dictionary<string, string?> NearestDefined { get; } = new(StringComparer.Ordinal);
+        /// <summary>這一次分析裡「Did you mean」建議的工作量預算（懸空與沒人用兩處共用，見 <see cref="NearMiss.SuggestAll"/>）。</summary>
+        public NearMissBudget HintBudget { get; init; } = new(NearMiss.DefaultBudget);
 
         /// <summary>這個 XAML 檔的 code-behind（任一候選）以完整的字提到 word。</summary>
         public bool CodeBehindMentions(string xamlFile, string word) =>
@@ -1167,6 +1187,8 @@ public sealed partial class Analyzer
     private static void EmitReferenceFindings(Context ctx, List<ThemeSide> sides, AnalysisResult result)
     {
         var cfg = ctx.Config;
+        // 懸空的 finding：在 result.Findings 裡的位置、鍵、帶建議重建它的方法（建議在迴圈之後一次算，見最後）
+        var needHint = new List<(int Index, string Key, Func<string, Finding> Build)>();
 
         foreach (var r in ctx.References)
         {
@@ -1404,16 +1426,6 @@ public sealed partial class Analyzer
                 ? "StaticResource throws at runtime -- on load, or for a Style setter the first time the property is used"
                 : "DynamicResource silently falls back to the default value";
 
-            // 懸空的鍵絕大多數是打錯字或改名留下的 —— 講出最接近的那個名字,
-            // 使用者才看得懂發生了什麼事（實測 QuillNest 的 InverseBoolToVis）。
-            // 同一個鍵只找一次（2026-12-25 資安掃描 F22：以前每一個懸空的引用都對全部定義過的名字比一輪）
-            if (!ctx.NearestDefined.TryGetValue(r.Key, out var near))
-                ctx.NearestDefined[r.Key] = near = NearMiss.Suggest(r.Key, ctx.DefinedNames);
-            var hint = near is not null ? $". Did you mean '{near}'?" : "";
-
-            var finding = Make(kind, r, side0, cfg,
-                $"'{r.Key}' is not defined anywhere in this tree; {consequence}{hint}");
-
             // ⚠ 函式庫／外掛專案：它的字典是給**別人**合併的,而那個「別人」會先合併什麼
             //   我們不可能知道。ModernWpf、MaterialDesignThemes.MahApps、Wpf.Ui、
             //   Flow Launcher 的外掛都靠這個模式（實測這一類佔了 190 筆）。
@@ -1423,9 +1435,11 @@ public sealed partial class Analyzer
             //   DynamicResource 降到 info（那是「讓使用者覆寫」的標準寫法）、
             //   StaticResource 只降到 warn（它會在載入期丟例外,風險實在不同 ——
             //   實測 wpfui 的 TreeViewItemFocusVisual 就是這樣的真 bug）。
-            if (ctx.InLibrary(r.Location.File))
-            {
-                finding = new Finding
+            //   ⚠ 這兩個等級是**固定的**，不看設定檔的 severities（docs/config-schema.md 照這個寫）。
+            var inLibrary = ctx.InLibrary(r.Location.File);
+            if (inLibrary) result.LibraryUnresolvedReferences++;
+            Finding Build(string hint) => inLibrary
+                ? new Finding
                 {
                     Kind = kind,
                     Severity = kind == FindingKind.DanglingStatic ? Severity.Warn : Severity.Info,
@@ -1434,12 +1448,26 @@ public sealed partial class Analyzer
                     Side = side0,
                     Message = $"'{r.Key}' is not defined anywhere in this library project; {consequence}. " +
                               $"A library's consumer may supply it, so this is not gated{hint}",
-                };
-                result.LibraryUnresolvedReferences++;
-            }
+                }
+                : Make(kind, r, side0, cfg, $"'{r.Key}' is not defined anywhere in this tree; {consequence}{hint}");
 
-            result.Findings.Add(finding);
+            // 懸空的鍵絕大多數是打錯字或改名留下的 —— 講出最接近的那個名字,
+            // 使用者才看得懂發生了什麼事（實測 QuillNest 的 InverseBoolToVis）。
+            // 建議在迴圈之後一次算（見下面），這裡先放沒有建議的那一版、記下位置。
+            result.Findings.Add(Build(""));
+            needHint.Add((result.Findings.Count - 1, r.Key, Build));
         }
+
+        // 同一個鍵只找一次（2026-12-25 資安掃描 F22：以前每一個懸空的引用都對全部定義過的名字比一輪）。
+        // ⚠ 2026-12-26 攻擊面分析 F101：鍵數 × 名字數仍是平方，而兩個數字都是被掃的 XAML 決定的。
+        //   所以在迴圈之後**一次**決定：總工作量在預算內就全部算，超過就這一類全部不給建議、計數（NearMissHintsSkipped）。
+        //   全有或全無而不是算到預算用完為止：那樣哪幾個鍵拿得到建議會跟著檔案列舉的順序變。只動建議那半句，finding 照舊。
+        var near = NearMiss.SuggestAll(needHint.Select(h => h.Key).Distinct(StringComparer.Ordinal).ToList(),
+                                       ctx.DefinedNames, ctx.HintBudget);
+        foreach (var (index, key, build) in needHint)
+            if (near.TryGetValue(key, out var n) && n is not null)
+                result.Findings[index] = build($". Did you mean '{n}'?");
+        result.NearMissHintsSkipped = ctx.HintBudget.Skipped;
     }
 
     private static Finding Make(FindingKind kind, KeyReference r, ThemeSide side, Config cfg, string message) => new()
@@ -1764,7 +1792,15 @@ public sealed partial class Analyzer
         //   實測：ScreenToGif 用 XAML 做在地化,同一個字串鍵在四十個語系檔各定義一次,
         //   逐一報的話是 14,468 筆 —— 背後其實只有 362 個真正沒人用的鍵名。
         //   一萬四千行的報告沒有人會讀,等於工具沒做事。
-        foreach (var group in candidates.GroupBy(d => d.Key, StringComparer.Ordinal))
+        var groups = candidates.GroupBy(d => d.Key, StringComparer.Ordinal).ToList();
+
+        // 改名留下的孤兒：另一半通常就在旁邊,而且**有人在用**。
+        // 只在「被引用過的鍵名」裡找,才不會拿另一個同樣沒人用的鍵去誤導。
+        // ⚠ 2026-12-26 攻擊面分析 F101：跟懸空那一處共用同一份預算，全有或全無（理由見 EmitReferenceFindings 的結尾）。
+        var renamedTo = NearMiss.SuggestAll(groups.Select(g => g.Key).ToList(), ctx.ReferencedNames, ctx.HintBudget);
+        result.NearMissHintsSkipped = ctx.HintBudget.Skipped;
+
+        foreach (var group in groups)
         {
             var all = group.OrderBy(d => d.Location.File, StringComparer.Ordinal)
                            .ThenBy(d => d.Location.Line).ToList();
@@ -1774,9 +1810,7 @@ public sealed partial class Analyzer
                 ? ""
                 : $" ({all.Count} definitions, e.g. also {all[1].Location})";
 
-            // 改名留下的孤兒：另一半通常就在旁邊,而且**有人在用**。
-            // 只在「被引用過的鍵名」裡找,才不會拿另一個同樣沒人用的鍵去誤導。
-            var renamed = NearMiss.Suggest(group.Key, ctx.ReferencedNames) is { } other
+            var renamed = renamedTo.TryGetValue(group.Key, out var other) && other is not null
                 ? $". A similarly named key '{other}' is referenced -- was this renamed?" : "";
 
             result.Findings.Add(new Finding
@@ -2395,6 +2429,49 @@ public sealed partial class Analyzer
             if (rel.Contains(ex, StringComparison.OrdinalIgnoreCase)) return Exclusion.Hard;
 
         return isTest ? Exclusion.Test : Exclusion.Keep;
+    }
+
+    /// <summary>
+    /// <paramref name="directory"/> 底下的檔會不會**整批**被列舉略過 —— 規則同 <see cref="Classify"/>
+    /// （點開頭的資料夾、內建排除、測試路徑、<c>exclude</c> 片段），只看資料夾那一段。
+    /// 只做字串運算、不碰檔案系統：呼叫端拿它檢查設定檔的 <c>externalDictionaries</c>，而那個值可能是被掃的 repo 寫的。
+    /// </summary>
+    /// <returns>略過的理由；不在掃描根底下、或不會整批略過，就是 null。</returns>
+    /// <remarks>
+    /// ⚠ externalDictionaries 指到這種資料夾時，SourceResolver 照樣把組件對到那裡、檔案也查得到，
+    ///   但那裡的字典從來沒被掃（XamlScanner 的 _standaloneByPath 沒有它們），合併邊永遠接不上：
+    ///   照舊是 external、覆蓋率不動，而原因（ExternalReason）哪裡都不印 —— 設定靜靜地沒有作用。
+    /// </remarks>
+    public static string? SkippedDirectoryReason(string root, string directory, Config cfg)
+    {
+        string fullRoot, rel;
+        try
+        {
+            fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            rel = Path.GetFullPath(directory);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+        if (!SourceResolver.IsUnder(fullRoot, rel)) return null;
+        rel = rel[fullRoot.Length..].Replace('\\', '/').Trim('/');
+
+        foreach (var seg in rel.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (seg.StartsWith('.') && seg.Length > 1)
+                return $"'{seg}' is a folder whose name starts with a dot, which the scan always skips";
+            foreach (var d in DefaultExcludes)
+                if (seg.Equals(d, StringComparison.OrdinalIgnoreCase)) return $"'{seg}' is a folder the scan always skips";
+            if (!cfg.IncludeTests && IsTestSegment(seg))
+                return $"'{seg}' is a test folder, which is skipped unless includeTests is set";
+        }
+
+        // Classify 比的是整條「根相對、正斜線」路徑；這個資料夾底下每一個檔的路徑都以 rel + "/" 開頭
+        foreach (var ex in cfg.Exclude)
+            if ((rel + "/").Contains(ex, StringComparison.OrdinalIgnoreCase)) return $"it matches the exclude fragment '{ex}'";
+
+        return null;
     }
 
     /// <summary>測試素材的目錄名。

@@ -15,11 +15,11 @@ branding:
 
 inputs:
   root:
-    description: 'Folder to scan (the one containing your XAML); default: the repository root'
+    description: 'Folder to scan (the one containing your XAML); default: the repository root. A folder that is, or sits under, a symbolic link or junction inside the checkout is refused (exit 2)'
     required: false
     default: '.'
   working-directory:
-    description: 'Directory to run in (`root`, `config` and `baseline` are resolved relative to it)'
+    description: 'Directory to run in (`root`, `config` and `baseline` are resolved relative to it). It must not be, or go through, a symbolic link or junction inside the checkout (exit 2)'
     required: false
     default: '.'
   version:
@@ -31,7 +31,7 @@ inputs:
     required: false
     default: ''
   baseline:
-    description: 'Path to a baseline file (ratchet mode: only findings outside it are reported; the file must be committed to the repo)'
+    description: 'Path to a baseline file (ratchet mode: only findings outside it are reported; the file must be committed to the repo). A path through a symbolic link or junction inside the checkout is refused (exit 2)'
     required: false
     default: ''
   fail-on:
@@ -98,6 +98,33 @@ runs:
         for pair in "config=$XK_CONFIG" "baseline=$XK_BASELINE"; do
           case "${pair#*=}" in -*) refuse "${pair%%=*} must not start with '-' (write ./-name for such a path)" ;; esac
         done
+        # working-directory 是（或穿過）checkout 裡的符號連結／接合點時拒收（2026-12-26 攻擊面分析 F304）：
+        # PR 可以把那個資料夾換成連結，Run audit 那一步就在連結指到的地方跑 —— 作業系統給 CLI 的目前目錄是實體路徑，
+        # CLI 自己的檢查（掃描根、--baseline 在目前目錄或 checkout 裡穿過連結就 exit 2）認不出它是從 checkout 連出去的。
+        # 所以在這裡（目前目錄是 workspace）逐段查。只查 checkout 裡的那幾段：相對路徑，或 workspace 底下的絕對路徑；外面的照舊。
+        wd=$(printf '%s' "$XK_WORKDIR" | tr '\\' '/')
+        ws=$(printf '%s' "${GITHUB_WORKSPACE:-}" | tr '\\' '/')
+        if [ -n "$ws" ]; then case "$wd/" in "$ws"/*) wd=${wd#"$ws"}; wd=${wd#/} ;; esac; fi
+        case "$wd" in
+          /* | [A-Za-z]:*) ;;
+          *)
+            p=.
+            depth=0
+            IFS=/ read -r -a parts <<< "$wd"
+            for seg in "${parts[@]}"; do
+              case "$seg" in
+                '' | .) continue ;;
+                ..) p="$p/.."; depth=$((depth - 1)); continue ;;
+              esac
+              p="$p/$seg"
+              depth=$((depth + 1))
+              if [ "$depth" -gt 0 ] && [ -L "$p" ]; then
+                refuse "working-directory must not be, or go through, a symbolic link or junction inside the checkout"
+                break
+              fi
+            done
+            ;;
+        esac
         case "$XK_FAIL_ON" in
           '' | warn | fail) ;;
           *) refuse "fail-on must be 'fail', 'warn' or empty (the config file's failOn, else fail)" ;;
@@ -204,6 +231,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         XK_PR: ${{ github.event.pull_request.number }}
         XK_ARTIFACT_NAME: ${{ inputs.artifact-name }}
+        XK_UPLOAD_REPORT: ${{ inputs.upload-report }}
       run: |
         report="$RUNNER_TEMP/xamlkeys-report.md"
         out="$RUNNER_TEMP/xamlkeys-comment.md"
@@ -215,8 +243,14 @@ runs:
         # ⚠ 截在整行上，不是截在第 60000 個位元組：head -c 會把最後一行切在 code span 中間，收尾的反引號沒了，
         #   被切開那段裡掃描來的 [文字](網址)、@帳號 就在留言裡變成連結與提及（也可能切在 UTF-8 字的中間）。
         #   sed '$d' 丟掉最後那半行 —— 報告的每一行都自己關好 code span（--md 把換行收成空白），整行為單位就是安全的
+        # 截斷說明指向 artifact —— upload-report: false 時根本沒有那個 artifact（2026-12-26 攻擊面分析 D9），改說怎麼拿到完整版
+        if [ "$XK_UPLOAD_REPORT" = "true" ]; then
+          where=$(printf 'see the %s artifact on this workflow run for the full version' "$XK_ARTIFACT_NAME")
+        else
+          where='upload-report is false, so the full version was not kept: set upload-report to true to get it as an artifact'
+        fi
         if [ "$(wc -c < "$report")" -gt 60000 ]; then
-          { echo "$marker"; head -c 60000 "$report" | sed '$d'; printf '\n\n<sub>:warning: Report truncated because it exceeds the comment size limit -- see the %s artifact on this workflow run for the full version.</sub>\n' "$XK_ARTIFACT_NAME"; } > "$out"
+          { echo "$marker"; head -c 60000 "$report" | sed '$d'; printf '\n\n<sub>:warning: Report truncated because it exceeds the comment size limit -- %s.</sub>\n' "$where"; } > "$out"
         else
           { echo "$marker"; cat "$report"; } > "$out"
         fi
