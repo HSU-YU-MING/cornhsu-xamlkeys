@@ -234,6 +234,16 @@ if (root is null)
     return 2;
 }
 
+// ⚠ 2026-12-26 攻擊面分析 F304：掃描根自己是連結、或它上面有一段是連結，而那個連結在目前目錄或 checkout 裡面時，
+//   PR 可以把 `root: src/MyApp` 換成指到 runner 上別處的連結 —— 列舉跟著走，鍵名、路徑、解析器訊息、C# 查找運算式
+//   就從 checkout 外面進了註記、報告與 PR 留言。以前只在報告要寫進根底下時才查根（Action 從不那樣寫）。
+//   放在 Directory.Exists 之前：那一下就會穿過連結。連結都在目前目錄與 checkout 外面的（本機掃一個連結過去的資料夾）照舊。
+if (RootLinkProblem(root) is { } rootLink)
+{
+    Console.Error.WriteLine($"cannot scan '{Report.OneLine(root)}': {rootLink}");
+    return 2;
+}
+
 if (!Directory.Exists(root))
 {
     Console.Error.WriteLine($"not a directory: {root}");
@@ -279,14 +289,32 @@ if (dialectFlag is not null)
 config.Exclude.AddRange(excludes);
 if (includeTests) config.IncludeTests = true;
 
+// ⚠ externalDictionaries 指到一個列舉會略過的資料夾（exclude 或 --exclude 的片段、內建排除、點開頭的資料夾、
+//   測試路徑）時，那裡的字典一本都不會被掃到，合併邊永遠接不上：照舊是 external、覆蓋率不動，
+//   而原因哪裡都不印 —— 兩個都寫了的設定靜靜地少了一個。所以在旗標合進來之後、分析之前拒收（exit 2，
+//   跟設定檔其他錯誤同一碼）。只做字串運算，不碰檔案系統（那個值可能是被掃的 repo 寫的）。
+foreach (var (asmName, dictPath) in config.ExternalDictionaries)
+{
+    var dictDir = Path.IsPathRooted(dictPath) ? dictPath : Path.Combine(Path.GetFullPath(root), dictPath);
+    if (Analyzer.SkippedDirectoryReason(root, dictDir, config) is not { } why) continue;
+    Console.Error.WriteLine(Report.OneLine(
+        $"externalDictionaries path for '{asmName}' is never scanned: {why}. Its dictionaries would stay " +
+        "unresolved; drop the exclusion for that folder, or point the entry at a folder that is scanned"));
+    return 2;
+}
+
 // ⚠ 自動撿到的設定檔**來自被掃描的那棵樹**。在 CI 上掃一個 PR 的時候，
 //   那個檔案就是 PR 的內容 —— 它可以把 severities 全部降成 info、
 //   或用 usedAtRuntime 把整批鍵壓掉，把守門員靜靜關掉。
 //   不禁止（本地使用者就是靠它設定），但**一定要講出來**，而且只在它真的放寬了結果時講。
+//   ⚠ 列出來的要跟 Config.HasOverrides 一樣多（2026-12-26 攻擊面分析 D6）：以前只講「severities、suppressions、
+//   thresholds、dialect、theme files」，而只寫了 exclude、includeTests 或 externalDictionaries 的檔也會觸發這一句 ——
+//   讀的人會去找一個不存在的嚴重度設定，而真正縮掉稽核範圍的 exclude 沒被點名。
 if (autoDiscoveredConfig is not null && configFileOverrides)
     Console.Error.WriteLine(
         $"note: using '{Report.OneLine(autoDiscoveredConfig)}' found in the scanned tree; it changes severities, " +
-        $"suppressions, thresholds, the dialect or theme files. Pass --config explicitly to control which file is used.");
+        $"suppressions, thresholds, which files are scanned (exclude, includeTests), externalDictionaries, the dialect " +
+        $"or theme files. Pass --config explicitly to control which file is used.");
 
 // ── 畫面查找紀錄的入口 ────────────────────────────────────────────────────
 // ⚠ 放在這裡（設定讀完、靜態掃描之前）是刻意的：它要用同一份設定，但不跑靜態報告。
@@ -336,6 +364,20 @@ if (screens.Count > 0 || fingerprintPath is not null || expectationsPath is not 
         return 2;
     }
 
+    // ⚠ 2026-12-26 攻擊面分析 F202：情境清單本來就放在版控裡，畫面資料與指紋也可能在 checkout 裡 ——
+    //   被稽核的分支可以把它們換成連結，讓這一步去開 runner 上別的檔（讀不讀得到、JSON 的第一個壞字元與
+    //   scenarioFormatVersion 都會印進 log；連到 /dev/zero 會一路讀到記憶體耗盡）。
+    //   規則跟報告輸出同一道（LinkContainer + IsPlainPathUnder）：連結在掃描根、目前目錄或 checkout 裡面就 exit 2；
+    //   全部在那三者外面的（別處放的紀錄檔）照舊跟著走。
+    foreach (var (flag, path) in screens.Select(s => ("--screen", s))
+                                        .Append(("--expect-fingerprint", fingerprintPath))
+                                        .Append(("--expectations", expectationsPath)))
+    {
+        if (InputLinkProblem(path, root) is not { } link) continue;
+        Console.Error.WriteLine($"cannot read '{Report.OneLine(path)}' ({flag}): {link}");
+        return 2;
+    }
+
     return XamlKeys.Cli.Recorded.Run(root, screens, fingerprintPath, expectationsPath, config, showInfo, lang);
 }
 
@@ -363,6 +405,16 @@ foreach (var (flag, path) in new (string, string?)[]
     return 2;
 }
 
+// ⚠ 2026-12-26 攻擊面分析 F201：Action 要求 baseline 進版控，所以那個位置放什麼是被掃的分支決定的 ——
+//   換成連結就讓這支去開 runner 上別的檔（存不存在、JSON 的第一個壞字元會印進 log）。跟報告輸出同一道檢查，
+//   分析之前先擋一次（跑完才說讀不了很糟），讀之前再擋一次（分析那段時間裡可能被換掉，同 WriteAll）。
+//   連結全在掃描根、目前目錄與 checkout 外面的（放在機器別處的 baseline）照舊。
+if (baselinePath is not null && InputLinkProblem(baselinePath, root) is { } baselineLink)
+{
+    Console.Error.WriteLine($"cannot read baseline '{Report.OneLine(baselinePath)}' (--baseline): {baselineLink}");
+    return 2;
+}
+
 var result = Analyzer.Run(root, config);
 var version = ToolVersion();
 
@@ -373,7 +425,9 @@ if (onlys.Count > 0)
     result.KeepOnly(onlys, out var unmatchedOnly);
     if (unmatchedOnly.Count > 0)
     {
-        // 對不到任何檔是**輸入錯誤**：路徑打錯會得到 0 條 finding、exit 0 —— 一個綠燈的假通過
+        // 對不到任何**有掃到的**檔是**輸入錯誤**：路徑打錯會得到 0 條 finding、exit 0 —— 一個綠燈的假通過。
+        // 有掃到、只是裡面沒東西可報的檔不在這裡（KeepOnly 拿 ScannedFiles 對過；2026-12-26 攻擊面分析 F303）
+        // ⚠ 訊息的字面（「matched no file」）照舊：CliContractTests 與使用者的 CI 可能認這幾個字
         Console.Error.WriteLine($"--only matched no file under {root}: " +
                                 string.Join(", ", unmatchedOnly.Select(o => $"'{Report.OneLine(o)}'")));
         return 2;
@@ -395,6 +449,12 @@ var allFindings = result.Findings.ToList();
 Baseline? baseline = null;
 if (baselinePath is not null)
 {
+    if (InputLinkProblem(baselinePath, root) is { } link)
+    {
+        Console.Error.WriteLine($"cannot read baseline '{Report.OneLine(baselinePath)}' (--baseline): {link}");
+        return 2;
+    }
+
     if (!File.Exists(baselinePath))
     {
         Console.Error.WriteLine($"baseline not found: {baselinePath} (create it with --write-baseline)");
@@ -614,6 +674,27 @@ static string? DefaultConfigIn(string root)
 /// </remarks>
 static string? LinkProblem(string full, string? root)
 {
+    var (outer, where, fullRoot) = LinkContainer(full, root);
+    if (outer is not null)
+    {
+        // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡、也找不到 `.git`），逐段查是從根「之後」開始的，
+        //   根自己（PR 可以把它換成接合點）沒人查。根的上層照舊不查。
+        if (string.Equals(outer, fullRoot, PathComparison()) && IsLinkItself(fullRoot!))
+            return "the scanned folder is itself a symbolic link or junction (reports are not written through links; write the report outside it)";
+        return SourceResolver.IsPlainPathUnder(outer, full)
+            ? null
+            : where + " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
+    }
+
+    return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
+}
+
+/// <summary>
+/// 包含 <paramref name="full"/> 的「被掃的分支放得進東西」的容器裡最外層的那一個（掃描根、目前目錄、checkout），
+/// 與給人看的說法；三者都不包含就是 null。報告輸出（<see cref="LinkProblem"/>）與操作者指名的輸入檔（<see cref="InputLinkProblem"/>）共用。
+/// </summary>
+static (string? Outer, string Where, string? FullRoot) LinkContainer(string full, string? root)
+{
     // ⚠ 第六輪的審查：三個路徑一開始就去掉結尾的分隔符號。`xamlkeys link/` 的掃描根留著結尾的 `\` 時，
     //   下面「外層是不是掃描根」的比較與長度比較都對不上，根自己是連結那一道就被跳過了。
     string? fullRoot = null;
@@ -631,27 +712,75 @@ static string? LinkProblem(string full, string? root)
     //   第四輪補「根自己是連結」；第五輪補 checkout 的根（往上**最外層**有 `.git` 的那一個 —— 不取最近的：
     //   最近的那個可能是 PR 自己放的 `.git` 檔，把邊界往下拉）；第六輪：報告寫在 checkout 底下、卻不在掃描根也不在目前目錄底下
     //   （`cd /; xamlkeys /co/src --json /co/reports/r.json`）時也要查，所以 checkout 是第三個容器，不是只用來把外層往上拉。
-    // 三者外面照舊只查最後一段（不知道是誰放的，例如 macOS 的 /tmp）。
+    // 三者外面：報告照舊只查最後一段（不知道是誰放的，例如 macOS 的 /tmp），輸入檔完全照舊。
     string? outer = null;
     foreach (var c in new[] { fullRoot, cwd, checkout })
         if (c is not null && SourceResolver.IsUnder(c, full) && (outer is null || c.Length < outer.Length))
             outer = c;
 
-    if (outer is not null)
-    {
-        // ⚠ 第四輪的審查：外層是掃描根的時候（目前目錄不在 checkout 裡、也找不到 `.git`），逐段查是從根「之後」開始的，
-        //   根自己（PR 可以把它換成接合點）沒人查。根的上層照舊不查。
-        if (string.Equals(outer, fullRoot, PathComparison()) && IsLinkItself(fullRoot!))
-            return "the scanned folder is itself a symbolic link or junction (reports are not written through links; write the report outside it)";
-        var where = string.Equals(outer, fullRoot, PathComparison()) ? "it is inside the scanned folder"
-                  : string.Equals(outer, cwd, PathComparison()) ? "it is inside the working directory"
-                  : "it is inside the checkout";
-        return SourceResolver.IsPlainPathUnder(outer, full)
-            ? null
-            : where + " and goes through a symbolic link or junction, or names a ':' stream (reports are not written through links)";
-    }
+    var where = outer is null ? ""
+              : string.Equals(outer, fullRoot, PathComparison()) ? "it is inside the scanned folder"
+              : string.Equals(outer, cwd, PathComparison()) ? "it is inside the working directory"
+              : "it is inside the checkout";
+    return (outer, where, fullRoot);
+}
 
-    return IsLinkItself(full) ? "it is a symbolic link or junction (reports are not written through links)" : null;
+/// <summary>
+/// 操作者指名的輸入檔（<c>--baseline</c>、<c>--screen</c>、<c>--expect-fingerprint</c>、<c>--expectations</c>）
+/// 不能經過連結讀的理由；沒有就是 null。
+/// </summary>
+/// <remarks>
+/// ⚠ 2026-12-26 攻擊面分析 F201／F202：這幾個檔常常放在 checkout 裡（baseline 與情境清單本來就該進版控），
+///   被稽核的分支可以把它們、或它們上面的資料夾換成連結。規則跟報告輸出同一道（<see cref="LinkContainer"/> +
+///   <see cref="SourceResolver.IsPlainPathUnder"/>）：在掃描根、目前目錄或 checkout 裡面，就從包含它的最外層那一個逐段查。
+///   跟輸出不一樣的只有兩處，都是刻意的：
+///   - 三者外面**完全照舊**（輸出會查最後一段）：維護者決定的 —— 放在機器別處、經過連結的 baseline 是使用者自己的安排；
+///   - 掃描根**自己**是連結不算在這裡：根本身由 <see cref="RootLinkProblem"/> 管（連結在目前目錄或 checkout 裡才擋），
+///     兩邊各擋一半的話，一個在 checkout 外面、本機連過去的資料夾會「掃得了、讀不了自己的 baseline」。
+/// </remarks>
+static string? InputLinkProblem(string path, string root)
+{
+    string full;
+    try { full = Path.GetFullPath(path); }
+    catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }   // 開檔那一步自己會報
+
+    var (outer, where, _) = LinkContainer(full, root);
+    if (outer is null || SourceResolver.IsPlainPathUnder(outer, full)) return null;
+    return where + " and goes through a symbolic link or junction, or names a ':' stream " +
+           "(inputs there are not read through links; pass the file the link points to)";
+}
+
+/// <summary>
+/// 掃描根不能經過連結走進去的理由；沒有就是 null。
+/// </summary>
+/// <remarks>
+/// ⚠ 2026-12-26 攻擊面分析 F304：根在目前目錄或 checkout 裡面時，從包含它的最外層那一個逐段查到根（含根自己），
+///   規則同 <see cref="LinkContainer"/>。根自己不是容器（「在根裡面」對根沒有意義），所以只看那兩個。
+///   checkout 從根的**上一層**往上找：從根自己開始的話，第一下 `Directory.Exists(root/.git)` 就穿過了根這個連結
+///   （上層的 `.git` 探測跟報告輸出那一道一樣，只問有沒有那個名字）。
+///   兩者外面照舊（本機掃一個連結過去的資料夾是正常用法）。
+///   ⚠ Action 的 `working-directory` 本身是連結時，行程的目前目錄已經是連結**指到的地方**（作業系統給的是實體路徑），
+///   這裡看不到 —— 那一段由 action.yml 的 Validate inputs 擋。
+/// </remarks>
+static string? RootLinkProblem(string root)
+{
+    string fullRoot;
+    try { fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)); }
+    catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { return null; }   // Directory.Exists 會說不是資料夾
+
+    var cwd = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Directory.GetCurrentDirectory()));
+    var parent = Path.GetDirectoryName(fullRoot);
+    var checkout = string.IsNullOrEmpty(parent) ? null : OutermostCheckout(parent);
+
+    string? outer = null;
+    foreach (var c in new[] { cwd, checkout })
+        if (c is not null && SourceResolver.IsUnder(c, fullRoot) && (outer is null || c.Length < outer.Length))
+            outer = c;
+    if (outer is null || SourceResolver.IsPlainPathUnder(outer, fullRoot)) return null;
+
+    var where = string.Equals(outer, cwd, PathComparison()) ? "it is inside the working directory" : "it is inside the checkout";
+    return where + " and is, or sits under, a symbolic link or junction (the scanned folder is not followed through links " +
+           "there; pass the folder the link points to)";
 }
 
 /// <summary>路徑比較跟著檔案系統走（同 SourceResolver）：Windows／macOS 不分大小寫，其他分。</summary>
@@ -755,7 +884,8 @@ static void PrintUsage(TextWriter o)
           --only <file|folder>     report only these (repeatable). The whole project is still
                                    analysed - dictionaries, definitions and references are spread
                                    across it - so the counts and the coverage stay project-wide.
-                                   A value matching no file is exit 2, not an empty run.
+                                   A value naming no scanned file or folder is exit 2, not an
+                                   empty run (a clean scanned file reports nothing, exit 0).
                                    Cannot be combined with --write-baseline
           --include-tests          also scan test projects and fixture folders
           --show-info              also print info-level findings

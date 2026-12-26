@@ -45,8 +45,8 @@
 | `minCoverage` | 0–100 | `80` | 合併字典的解析成功率下限，以及 XAML 檔的解析成功率下限。低於它 → **exit 3**，因為 `unused` 的結論不可信 |
 | `includeTests` | bool | `false` | 連測試專案與 fixture 資料夾一起掃。預設關：測試素材常常是**刻意寫壞的** XAML |
 | `usedAtRuntime` | string[] | `[]` | 視為「執行期會用到」的鍵樣式（結尾 `*` 萬用）。用來處理 `FindResource($"Icon{n}")` 這種組出來的鍵名。被蓋到的計入 `summary.suppressed` |
-| `exclude` | string[] | `[]` | 路徑**片段**比對（不是 glob）。內建的排除（`bin`、`obj`、`node_modules`、`packages`、`artifacts`、`TestResults`、點開頭的目錄）不需要寫 |
-| `externalDictionaries` | `{assembly, path}[]` | `[]` | 把第三方組件的字典指到**掃描範圍內**的目錄（vendored 的副本）；範圍外的路徑（絕對路徑、`../`）一律忽略；網路或裝置路徑（開頭是分隔符、第二個字是分隔符或 `?`：`\\主機\分享`、`//主機/分享`、`\\?\UNC\…`、`\\.\…`、`\??\…`）是 exit 2 —— 設定檔是從被掃的 repo 撿的，不能讓它碰到範圍外。指得到就解析進來，覆蓋率與 `unused` 的可信度跟著升級；指不到維持 external（不是錯誤） |
+| `exclude` | string[] | `[]` | 路徑**片段**比對（不是 glob）。內建的排除（`bin`、`obj`、`node_modules`、`packages`、`artifacts`、`TestResults`、點開頭的目錄）不需要寫。空字串或只有空白的項目是 exit 2（跟 `--exclude` 同一條：它會比對到每一個路徑、或每一個帶空格的路徑） |
+| `externalDictionaries` | `{assembly, path}[]` | `[]` | 把第三方組件的字典指到**掃描範圍內**的目錄（vendored 的副本）；範圍外的路徑（絕對路徑、`../`）一律忽略；網路或裝置路徑（開頭是分隔符、第二個字是分隔符或 `?`：`\\主機\分享`、`//主機/分享`、`\\?\UNC\…`、`\\.\…`、`\??\…`）是 exit 2 —— 設定檔是從被掃的 repo 撿的，不能讓它碰到範圍外。指得到就解析進來，覆蓋率與 `unused` 的可信度跟著升級；指不到維持 external（不是錯誤）。指到**掃描會略過的目錄**是 exit 2：`exclude`（或 `--exclude`）比對得到的、內建排除的、點開頭的、沒開 `includeTests` 時的測試資料夾 —— 那裡的字典一本都不會被讀，這一格會靜靜地沒有作用 |
 | `themeFiles.dark` / `.light` | string[] | `[]` | 把符合這些路徑片段的字典標成深／淺側。沒有 `ThemeDictionaries` 但用檔案分主題時用得上 |
 | `severities` | `{kind: level}` | 見下 | 逐類覆寫分級。kind 用 kebab-case，level 是 `fail`／`warn`／`info` |
 
@@ -64,8 +64,10 @@
 | `orphan-dictionary` | warn | 整本進不了作用域 |
 | `external` | info | 不是錯，是看不到 |
 
-在**函式庫專案**裡，解析不到的引用會再降一級（`dangling-static` → warn、`dangling-dynamic` → info）：
-函式庫的字典是給別人合併的，而那個「別人」會先合併什麼無從得知。
+在**函式庫專案**裡，整棵樹都找不到定義的引用改用**固定的**等級：`dangling-static` 是 warn、`dangling-dynamic` 是 info，
+**不看 `severities`**（寫了 `"dangling-dynamic": "fail"` 在函式庫裡照樣是 info，寫了 `"dangling-static": "info"` 在函式庫裡照樣是 warn）。
+函式庫的字典是給別人合併的，而那個「別人」會先合併什麼無從得知 —— 這件事在函式庫裡證不出來，所以不進 gate、也不讓設定把它拉回 gate；
+但 StaticResource 載入期會丟例外，風險不同，所以不降到 info。計數在 `summary.libraryUnresolvedReferences`。
 
 ## 會讓結果變寬鬆的設定，都會留下痕跡
 
@@ -75,7 +77,7 @@
 | `usedAtRuntime` 蓋到的鍵 | `summary.suppressed` |
 | `externalDictionaries` 解析成功 | `summary.coverage` 上升、`summary.externalSources` 變短 |
 | `includeTests` | `summary.testFilesExcluded` 變 0 |
-| 自動撿到的設定檔（改了任何一個欄位） | stderr 的一行 note |
+| 自動撿到的設定檔（改了任何一個欄位） | stderr 的一行 note（點名嚴重度、壓制、門檻、掃哪些檔（`exclude`、`includeTests`）、`externalDictionaries`、方言與主題檔） |
 
 這不是為了防誰，是因為這個工具的 finding 會讓人去刪檔案 ——
 **「工具沒看到」與「看到了沒問題」必須分得開。**

@@ -7,6 +7,44 @@ versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 **This project is on 0.x: pin an exact version.** Interfaces are not frozen until 1.0 —
 see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
+## Unreleased
+
+2026-12-26 攻擊面分析找到的問題。
+
+### Upgrading
+- **`externalDictionaries` 指到掃描會略過的資料夾是 exit 2**：`exclude`（或 `--exclude`）比對得到的、內建排除的
+  （`bin`、`obj`、`node_modules`、`packages`、`artifacts`、`TestResults`）、點開頭的、沒開 `includeTests` 時的測試資料夾。
+  以前設定照收、那裡的字典一本都沒讀、合併照舊是 external —— 而原因哪裡都沒印。
+  訊息會點名是哪一格、哪一條規則：把那個資料夾從 `exclude` 拿掉，或把 `externalDictionaries` 指到會被掃的地方。
+- **設定檔 `exclude` 裡空字串或只有空白的項目是 exit 2**，跟 0.7.0 的 `--exclude ""` 同一條。
+  `" "` 以前會把每個路徑帶空格的檔靜靜排出稽核；`""` 以前被默默丟掉（沒有作用），現在也是 exit 2 —— 刪掉那一項就好。
+- **連結（符號連結、目錄接合點）在掃描根、目前目錄或 git checkout 裡面時，這幾個路徑經過它就是 exit 2**：
+  掃描根本身（它或它上面的資料夾是那種連結）、`--baseline`、`--screen`、`--expect-fingerprint`、`--expectations`。
+  Action 的 `working-directory` 是（或穿過）checkout 裡的連結時，Validate inputs 那一步 exit 2。
+  在 CI 上那三個資料夾就是 PR 的內容，被稽核的分支可以把進版控的 baseline 或情境清單換成連結，讓工具去讀 runner 上別的檔。
+  **連結在那三者外面的照舊**（例如放在機器別處、經過連結的 baseline，或從 checkout 外面指向一個連結過去的資料夾）。
+  靠 repo 裡的連結指到 baseline 或掃描根的，改傳連結指到的真實路徑。
+
+### Fixed
+- **`--only` 點名一個有掃到、只是乾淨的檔（或只裝著這種檔的資料夾）是 exit 2「matched no file」**。
+  比對看的是「有沒有東西報出來」，不是「有沒有掃到」—— 一個乾淨的檔被當成打錯字。現在 exit 0、什麼都不報；
+  真的打錯字、或點名的是被排除而沒掃的檔，照舊 exit 2。
+- **一個刻意做大的檔可以讓「Did you mean」的建議花上平方的時間**（N 個懸空鍵 × 全樹的鍵名，沒人用的鍵再一次）。
+  現在一次分析有固定的工作量上限：超過就整批不附建議，主控台印一句 `note:` 說幾筆沒附。
+  finding、等級與退出碼都不變，只少了那半句建議；真實專案用到的是上限的零頭。JSON 沒有加欄位。
+- **自動撿到設定檔時 stderr 那句 note 漏講了它能改什麼**：現在點名嚴重度、壓制、門檻、掃哪些檔（`exclude`、`includeTests`）、
+  `externalDictionaries`、方言與主題檔，不只「嚴重度、壓制、門檻」。
+- **Action：`upload-report: false` 時，PR 留言被截短的那一句還是叫人去 artifact 看全文**。現在說全文沒有留下、要開 `upload-report`。
+- 文件：`docs/config-schema.md` 說函式庫裡解析不到的引用「再降一級」—— 其實是固定的 warn／info、不看 `severities`；
+  兩份 README 說設定檔放在掃描資料夾「旁邊」—— 自動撿的是資料夾**裡面**那一份；
+  `docs/audit-2026-12-24-surface.md` 是當時的快照，開頭補了一段列出已經不成立的幾條。
+
+### Security
+- **進版控的輸入檔與掃描根不再跟著 checkout 裡的連結走**（見上面 Upgrading）。以前被稽核的分支把 baseline、情境清單
+  或 `root:` 那個資料夾換成連結，工具就去讀 runner 上別的檔或資料夾：檔存不存在、JSON 解析器卡住的頭幾個字、
+  別的資料夾裡的鍵名與路徑，會進到 log、註記、報告 artifact 與 PR 留言；連到一個讀不完的裝置會讓整次執行掛掉。
+  檢查從包含它的那三個資料夾裡最外面的一個開始，一段一段看；讀不到屬性就當成是連結（fail closed）。
+
 ## [0.7.0] - 2026-12-26
 
 2026-12-24 全面稽核找到的問題，一次修完。

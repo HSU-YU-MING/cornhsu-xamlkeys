@@ -216,11 +216,11 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 
 | 輸入 | 預設 | 作用 |
 |---|---|---|
-| `root` | `.` | 要掃的資料夾 |
-| `working-directory` | `.` | 執行的資料夾；下面的路徑都相對於它 |
+| `root` | `.` | 要掃的資料夾；它本身是、或它上面有一段是 checkout 裡的符號連結或目錄接合點時拒收（exit 2） |
+| `working-directory` | `.` | 執行的資料夾；下面的路徑都相對於它。是（或穿過）checkout 裡的符號連結或目錄接合點時拒收（exit 2） |
 | `version` | 跟這一版 Action 一起發的那一版 | 要裝的工具版本；新版工具可能改變判定，所以預設不跟著 NuGet 走 |
 | `config` | `root` 裡的 `xamlkeys.config.json` | 設定檔 |
-| `baseline` | 無 | 棘輪檔：只報基準線外的 finding |
+| `baseline` | 無 | 棘輪檔：只報基準線外的 finding。路徑穿過 checkout 裡的符號連結或目錄接合點時拒收（exit 2） |
 | `fail-on` | 設定檔，否則 `fail` | `fail` 或 `warn` |
 | `min-coverage` | 設定檔，否則 80 | 合併字典要解析得到的比例下限（XAML 檔讀得進來的比例也是），低於它 job exit 3 |
 | `comment` | `true` | 把報告貼成（或更新）PR 留言（要 `pull-requests: write`；沒有的話那一步 403、略過，gate 照擋） |
@@ -249,7 +249,7 @@ repo 根目錄，所以像這裡一樣從根目錄（`.`）掃；掃子資料夾
 
 ## 設定檔
 
-放在被掃描的資料夾旁邊、檔名 `xamlkeys.config.json`，或用 `--config <path>` 指定：
+放在被掃描的資料夾**裡面**、檔名 `xamlkeys.config.json`（自動撿），或用 `--config <path>` 指定：
 
 ```json
 {
@@ -272,6 +272,9 @@ repo 根目錄，所以像這裡一樣從根目錄（`.`）掃；掃子資料夾
 `externalDictionaries` 把組件名對到**掃描範圍內**的目錄（通常是 vendored 的函式庫主題副本）。範圍外的目錄一律忽略：
 這個工具只讀掃描根底下的 XAML；而且設定檔是從被掃的 repo 撿的，裡面的路徑不能讓它碰到 `\\主機\分享` 或機器上其他地方。
 網路或裝置路徑（`\\主機\分享`、`//主機/分享`、`\\?\UNC\…`、`\\.\…`、`\??\…`）直接拒收，exit 2。
+掃描會略過的目錄也一樣 —— `exclude`（或 `--exclude`）比對得到的、`bin` 這類一律略過的、點開頭的、沒開 `includeTests` 時的測試資料夾：
+那裡的字典一本都不會被讀，這一格會靜靜地沒有作用。
+`exclude` 裡空字串或只有空白的項目是 exit 2，跟 `--exclude` 同一條：它會比對到每一個路徑（或每一個帶空格的路徑）。
 每一格的說明在 [docs/config-schema.md](docs/config-schema.md)。
 
 ## 選項
@@ -370,7 +373,7 @@ xamlkeys --rules --lang zh-Hant
 - `--only` 搭 `--baseline --stale` **不列**已經不再出現的項目。finding 縮到一個資料夾之後，baseline 裡其他地方的
   每一條看起來都像不再出現，而那段訊息會叫你收緊棘輪 —— 照做就把真實的債刪掉了。它會改印一句為什麼不列。
 
-對不到任何檔案的 `--only` 值是 **exit 2**：打錯字不能變成一次沒有 finding 的綠燈。
+對不到任何**有掃到的**檔案或資料夾的 `--only` 值是 **exit 2**：打錯字不能變成一次沒有 finding 的綠燈。有掃到、只是裡面沒有東西可報的檔（或裝著這種檔的資料夾）沒問題：那一跑對它什麼都不報，exit 0。
 
 ## 它讀哪些框架
 
@@ -421,7 +424,7 @@ xamlkeys --rules      # 框架那一節就在裡面，跟「它找什麼」放�
 | `ComponentResourceKey`、`{x:Static …Key}` | 不是字串鍵 | 框架的鍵（`SystemColors.…Key`、`MenuItem.SeparatorStyleKey`）認得：引用不算懸空、重新定義不算沒人用。專案自己的鍵以型別＋成員（或型別＋`ResourceId`）比對：重複、覆蓋、不在作用域、沒人用都會判。找不到的照舊計入 unresolved、不報懸空 —— 它可能定義在 C# 或別的組件裡 |
 | 從別的專案連結進來的字典（`<Page Include="..\x.xaml" Link="…">`） | 合併路徑在磁碟上不存在 | 照 csproj 的 `Link` 解析，也認 `Include="..\X\**\*.axaml"`＋`Link="X\%(RecursiveDir)%(Filename)%(Extension)"` 這種形狀，以及專案檔裡設成字面路徑、`$(MSBuildThisFileDirectory)` 或 `GetDirectoryNameOfFileAbove` 的屬性；連結進來的檔屬於連它的專案。其他萬用字元與屬性靜態算不出來，照舊 external。同一個檔連進好幾個專案時，根目錄形式的合併只解析一次 |
 | 函式庫專案 | 它的鍵是公開 API | 不判 `unused` 與 `orphan-dictionary` |
-| 符號連結與目錄接合點 | 裡面的內容會被跳過 | 跟著走的話，指回祖先的接合點會讓掃描永遠跑不完 |
+| 符號連結與目錄接合點 | 裡面的內容會被跳過 | 跟著走的話，指回祖先的接合點會讓掃描永遠跑不完。掃描根、`--baseline`、`--screen`、`--expect-fingerprint`、`--expectations` 的路徑本身是、或穿過掃描根、目前目錄或 git checkout 裡的連結時拒收（exit 2）；那三者外面的連結照舊跟著走。見 [SECURITY.md](SECURITY.md) |
 | Avalonia 的自訂主題變體（`x:Key="{x:Static …}"`） | 當成中性側 | 互斥規則仍然適用，所以它們之間不會互相覆蓋 |
 
 ## 相關工具

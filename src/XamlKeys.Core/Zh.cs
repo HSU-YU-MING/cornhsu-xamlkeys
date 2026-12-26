@@ -64,6 +64,9 @@ public static class Zh
         ("note: @ of the unused key(s) are referenced only from inside other unused resources",
          "note: 那些 unused 的鍵裡有 @ 個，只被其他同樣沒人用的資源引用"),
 
+        ("note: @ dangling or unused key(s) got no 'did you mean' suggestion -- this tree has too many of them to compare every name (the findings themselves are complete)",
+         "note: 有 @ 個懸空或沒人用的鍵沒有附「是不是要寫…」的建議 —— 這棵樹裡這種鍵太多，沒辦法每個名字都比一遍（finding 本身是完整的）"),
+
         ("note: @ key(s) were counted as used because they match a key that C# composes at runtime (for example $\"Icon{name}\")",
          "note: 有 @ 個鍵算成有人用，因為它們對得上 C# 在執行期拼出來的鍵（例如 $\"Icon{name}\"）"),
 

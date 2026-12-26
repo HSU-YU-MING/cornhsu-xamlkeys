@@ -1,5 +1,16 @@
 # 公開介面清冊（2026-12-24 全面稽核）
 
+> ⚠ **這是 2026-12-24、`47e746a` 那一刻的快照，不會跟著程式碼更新。** 現在的行為以 README、`--help`、
+> `docs/config-schema.md` 與 SECURITY.md 為準。2026-12-26 的攻擊面分析（D8）點出這幾處已經不成立：
+> - 報告的資料夾不存在時**不再替你建**，是 exit 2（0.7.0）；
+> - 型別寫錯的設定檔與 baseline 不再崩潰，是 exit 2（0.7.0）；
+> - `--rules` 只收 `--config` 與 `--lang`，其他稽核旗標都是 exit 2（0.7.0）；
+> - `configOverrides`（`Config.HasOverrides`）也算 `dialect`、`failOn`、`themeFiles`（0.7.0）；
+> - Action 沒寫 `version` 時裝的是跟它一起發的那一版工具，不是 NuGet 上最新的（0.7.0）；
+> - 自動撿到設定檔時 stderr 那句 note 的措辭、函式庫專案裡懸空引用的等級（固定 warn／info，不看 `severities`）
+>   以 `docs/config-schema.md` 為準（Unreleased）；
+> - 掃描根、`--baseline`、`--screen`、`--expect-fingerprint`、`--expectations` 經過掃描根、目前目錄或 checkout 裡的連結時是 exit 2（Unreleased，見 SECURITY.md）。
+
 這份清冊是**照程式碼**列的，不是照文件抄的：每一格都對得回 `src/`、`action.yml` 的某一行。
 對照的版本是 `main`（`47e746a`）與最新的發行 tag `v0.6.0`。
 

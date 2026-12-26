@@ -165,6 +165,79 @@ public class ActionPathTests
         }
     }
 
+    // ⚠ 2026-12-26 攻擊面分析 F304：PR 把 working-directory 那個資料夾換成連結，Run audit 那一步就在連結指到的地方跑 ——
+    //   行程的目前目錄是實體路徑，CLI 認不出它是從 checkout 連出去的。Validate inputs（目前目錄是 workspace）逐段查。
+    //   目錄接合點在 Windows 上不需要權限，Git Bash 的 -L 認得它，所以本機也真的跑得到。
+    [Theory]
+    [InlineData("app", true)]
+    [InlineData("app/sub", true)]
+    [InlineData("./plain/../app/", true)]
+    [InlineData("{workspace}/app", true)]          // workspace 底下的絕對路徑
+    [InlineData("plain", false)]
+    [InlineData("plain/sub", false)]
+    [InlineData(".", false)]
+    [InlineData("../outside-link", false)]         // checkout 外面的連結：照舊
+    public void The_validate_step_refuses_a_working_directory_through_a_link_in_the_checkout(string workingDirectory, bool refused)
+    {
+        var temp = Directory.CreateTempSubdirectory("xk-validate").FullName;
+        var links = new List<string>();
+        try
+        {
+            string Unix(string p) => p.Replace('\\', '/');
+            var workspace = Directory.CreateDirectory(Path.Combine(temp, "workspace")).FullName;
+            var runnerTemp = Directory.CreateDirectory(Path.Combine(temp, "runner-temp")).FullName;
+            var target = Directory.CreateDirectory(Path.Combine(temp, "elsewhere", "sub")).Parent!.FullName;
+            Directory.CreateDirectory(Path.Combine(workspace, "plain", "sub"));
+            foreach (var link in new[] { Path.Combine(workspace, "app"), Path.Combine(temp, "outside-link") })
+            {
+                if (!TryDirLink(link, target)) return;   // 這台機器建不了連結
+                links.Add(link);
+            }
+            var script = Path.Combine(temp, "step.sh");
+            File.WriteAllText(script, Script("Validate inputs"));
+
+            var (exit, output) = RunInstallStep(Unix(script), workspace, new()
+            {
+                ["RUNNER_TEMP"] = Unix(runnerTemp),
+                ["GITHUB_WORKSPACE"] = Unix(workspace),
+                ["XK_ROOT"] = ".",
+                ["XK_WORKDIR"] = workingDirectory.Replace("{workspace}", Unix(workspace)),
+                ["XK_VERSION"] = "",
+                ["XK_CONFIG"] = "",
+                ["XK_BASELINE"] = "",
+                ["XK_FAIL_ON"] = "",
+                ["XK_MIN_COVERAGE"] = "",
+                ["XK_COMMENT"] = "true",
+                ["XK_UPLOAD_REPORT"] = "true",
+                ["XK_SARIF"] = "false",
+                ["XK_ARTIFACT_NAME"] = "xamlkeys-report",
+            });
+
+            if (refused)
+            {
+                Assert.True(exit == 2, output);
+                Assert.Contains("working-directory must not be, or go through, a symbolic link or junction inside the checkout", output);
+            }
+            else Assert.True(exit == 0, output);
+        }
+        finally
+        {
+            foreach (var link in links) Directory.Delete(link);   // 拿掉連結本身，不碰它指到的地方
+            try { Directory.Delete(temp, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private static bool TryDirLink(string link, string target)
+    {
+        try { Directory.CreateSymbolicLink(link, target); return true; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        if (!OperatingSystem.IsWindows()) return false;
+        var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+        { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true });
+        p!.WaitForExit();
+        return p.ExitCode == 0 && Directory.Exists(link);
+    }
+
     /// <summary>用 bash 跑一份腳本（工作目錄 = <paramref name="workingDirectory"/>，即 composite step 的預設 workspace）。</summary>
     private static (int Exit, string Output) RunInstallStep(string script, string workingDirectory, Dictionary<string, string> env)
     {

@@ -45,9 +45,35 @@ searched; no XML parser sees them.
 
 ### Symlinks and directory junctions
 
-**Skipped.** Recursive enumeration does not follow reparse points. A junction that points at one of
+**Skipped below the scan root.** Recursive enumeration does not follow reparse points. A junction that points at one of
 its own ancestors would otherwise make a scan run forever. The cost — source reached only through a
-link is not scanned — is listed in the README's limitations.
+link is not scanned — is listed in the README's limitations. Paths the scanned repository writes (merge sources,
+project `Include`/`Link` items, code-behind, `Directory.Build.props`, the auto-discovered `xamlkeys.config.json`) are
+not followed through a link anywhere under the scan root either: the config file is exit 2, the rest are ignored
+(a merge through a link stays unresolved, and the coverage gate sees it).
+
+**Refused (exit 2) when the link is inside the scan root, the working directory or the git checkout.** On CI these
+folders are the pull request's content, so the branch under review decides what sits at a path in them. A path you
+name is checked segment by segment from the outermost of those three folders that contains it, and refused if any
+segment is a symbolic link or junction (or cannot be inspected):
+
+- the report outputs: `--json`, `--sarif`, `--html`, `--md`, `--write-baseline`;
+- the inputs you name: `--baseline` (the Action's `baseline:`, which must be committed), `--screen`,
+  `--expect-fingerprint` and `--expectations` — otherwise a branch could replace a committed baseline or scenario list
+  with a link and make the tool open another file on the runner (whether it exists, and the first bytes a JSON parser
+  chokes on, would reach the log; a link to an endless device would crash the run);
+- the scan root itself — checked from the working directory or the checkout that contains it, so `root: src/MyApp`
+  replaced by a link to another folder on the runner is refused rather than scanned (its key names, paths and parser
+  messages would otherwise reach the annotations, the report artifact and the PR comment). The Action also refuses a
+  `working-directory` that is, or goes through, a link inside the checkout: once the shell has changed into it, the
+  tool only sees where the link points.
+
+**Still followed:** a link outside those three folders — a baseline or recordings kept elsewhere on the machine and
+reached through a link, a report written to `/tmp` on macOS (itself a link), a scan root you point at from outside
+any checkout (scanning a linked folder locally is ordinary). For outputs outside them only the last segment is
+checked, so a report is never written through a link that is the file itself. `--config` is followed as given: it is
+your explicit choice, and naming a file outside the pull request's reach is the recommended way to keep the gate in
+your hands (see below).
 
 ### A config file inside the scanned tree
 
@@ -79,7 +105,9 @@ credentials.
 `--config`, `--baseline`, `--screen`, `--expect-fingerprint`, `--expectations`, and the report outputs
 (`--json`, `--sarif`, `--md`, `--html`, `--write-baseline`). Those come from whoever runs the tool, not from the branch being scanned: a pull request that
 can change them can already change the workflow itself. Scanning a project on a network share is a
-normal thing to do, so refusing them would only get in the way. If your workflow builds one of these
+normal thing to do, so refusing them would only get in the way. (Links are a different matter: the *path* comes from
+you, but what sits at it inside the checkout comes from the branch — see "Symlinks and directory junctions" above.)
+If your workflow builds one of these
 paths from something an outside contributor controls (a branch name, a pull request title), check it
 there.
 
