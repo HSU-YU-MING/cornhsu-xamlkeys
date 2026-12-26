@@ -57,6 +57,10 @@ public static class NearMiss
 
             // 相異的部分本身要夠像：距離不超過較短那一側的一半，且最多 2
             var budget = Math.Min(2, Math.Max(1, Math.Min(coreA, coreB) / 2));
+            // ⚠ 長度差超過 budget 就不可能配上（Distance 第一行也是這樣判）—— 要在 Substring 之前判：
+            //   不然一個短鍵對一個幾十萬字的候選，先複製那一大段才被拒絕，每一對的工作量跟著候選的長度走，
+            //   SuggestAll 的預算（每對算「1 + 鍵長」）就估不住（提交後的安全審查）。判過之後 coreB ≤ coreA + 2。
+            if (Math.Abs(coreA - coreB) > budget) continue;
 
             var d = Distance(key.Substring(p, coreA), c.Substring(p, coreB), budget);
             if (d >= 0 && d < bestScore) { bestScore = d; best = c; }

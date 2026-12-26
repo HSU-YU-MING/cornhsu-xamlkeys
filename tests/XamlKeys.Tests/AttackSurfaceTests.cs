@@ -508,4 +508,19 @@ public class AttackSurfaceTests : IDisposable
         Assert.Equal(n, r.Count(FindingKind.Unused));
         Assert.Equal(2 * n, r.NearMissHintsSkipped);
     }
+
+    [Fact] // 提交後的安全審查：短鍵對很長的候選，每一對的工作量要跟著鍵走，不是跟著候選走（SuggestAll 的預算是這樣估的）。
+           // 不計時：數這一步配置了多少記憶體。修正前 Substring 先把候選的相異部分整段複製（一百萬字 = 2 MB）才被拒絕
+    public void A_short_key_against_a_huge_candidate_does_not_copy_the_candidate()
+    {
+        // 共同前綴 "Pr" 讓相異部分從第 2 個字開始：從 0 開始取整串的話 Substring 回原字串、不複製，這條就測不到東西
+        var huge = "Pr" + new string('x', 1_000_000);
+        Assert.Null(NearMiss.Suggest("Primary1", [huge]));   // 先跑一次，JIT 的配置不算進去
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var hint = NearMiss.Suggest("Primary1", [huge, huge, huge]);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Null(hint);
+        Assert.True(allocated < 64 * 1024, $"allocated {allocated} bytes for three candidates");
+    }
+
 }
