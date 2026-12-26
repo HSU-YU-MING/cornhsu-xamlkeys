@@ -151,7 +151,7 @@ runs:
           #   0.x 沒有相容承諾，裝最新的等於同一個 workflow 什麼都沒改、判定卻自己變了，
           #   而且新工具可能不認得這一版 Action 傳的旗標（或反過來）。
           #   ⚠ 這個數字 = CHANGELOG 最新的已發佈版本，scripts/verify-readme-facts.sh 守著（發版時 --update 一起改）。
-          dotnet tool install --tool-path "$dir" Cornhsu.XamlKeys --version 0.6.0
+          dotnet tool install --tool-path "$dir" Cornhsu.XamlKeys --version 0.7.0
         fi
         echo "$dir" >> "$GITHUB_PATH"
 
