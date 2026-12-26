@@ -217,7 +217,7 @@ Action 會自己裝 .NET 與工具、跑 `xamlkeys`、把每一筆 finding 標�
 | 輸入 | 預設 | 作用 |
 |---|---|---|
 | `root` | `.` | 要掃的資料夾；它本身是、或它上面有一段是 checkout 裡的符號連結或目錄接合點時拒收（exit 2） |
-| `working-directory` | `.` | 執行的資料夾；下面的路徑都相對於它。是（或穿過）checkout 裡的符號連結或目錄接合點時拒收（exit 2） |
+| `working-directory` | `.` | 執行的資料夾；下面的路徑都相對於它。是（或穿過）checkout 裡的符號連結或目錄接合點時拒收（exit 2），在稽核那一步進去之前就查；資料夾不存在也是 exit 2 |
 | `version` | 跟這一版 Action 一起發的那一版 | 要裝的工具版本；新版工具可能改變判定，所以預設不跟著 NuGet 走 |
 | `config` | `root` 裡的 `xamlkeys.config.json` | 設定檔 |
 | `baseline` | 無 | 棘輪檔：只報基準線外的 finding。路徑穿過 checkout 裡的符號連結或目錄接合點時拒收（exit 2） |

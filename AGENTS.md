@@ -84,6 +84,10 @@ XAML 資源鍵的靜態作用域稽核。CLI + 函式庫，純 `System.Xml.Linq`
   - `XamlScanner` 的走訪是遞迴的，靠 `MaxElementDepth`（串流階段就擋）保護。
     新增任何「對元素樹遞迴」的程式碼之前，確認它在那道檢查之後。
   - `action.yml` 的 input 一律走 `env`，不要在 `run:` 裡寫 `${{ inputs.x }}`。
+  - **Run audit 那一步不准寫 `working-directory:`**：寫了的話 runner 在腳本開始之前就切進那個資料夾，連結檢查變成先用後查（連結指到網路分享時，Windows runner 在檢查前就連出去、交出憑證；XamlContrast 2.6.0 發版後的自動安全審查）。
+    現在從 workspace 開始跑，從 `$GITHUB_WORKSPACE` 往內逐段問 `[ -L ]`、查完才 `cd`；連結或進不去都是 `::error` + `exit=2` 寫進 output、step 本身 `exit 0`（Enforce gate 才讓 job 紅），排在 `::stop-commands::` 之前。整段照 XamlContrast，改的時候兩邊一起改。
+    0.8.0 那一道在 Validate inputs、照字面（分大小寫）比前綴，Windows 上寫成 `d:\…` 或 `/d/…` 就跳過 —— 已拿掉，只剩這一道。
+    `ActionPathTests` 的三條守著（`The_audit_step_enters_the_working_directory_only_after_the_link_check` 釘寫法：harness 不照 `working-directory:` 切資料夾，行為上測不出先後）。
   - 合併路徑與 csproj Include 是被掃的 repo 寫的：**任何查檔案存不存在都要走 `SourceResolver.Exists`**
     （只認掃描根底下、或使用者 config 指名的目錄）。對 `\\主機\分享` 查一次 File.Exists，Windows 就會發 SMB 連線、
     送出 NTLM 認證。新增任何碰檔案系統的解析路徑之前，先確認它在這道檢查之後。

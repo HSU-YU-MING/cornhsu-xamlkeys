@@ -233,7 +233,7 @@ come from the scanned repository).
 | Input | Default | What it does |
 |---|---|---|
 | `root` | `.` | folder to scan; one that is, or sits under, a symbolic link or junction inside the checkout is refused (exit 2) |
-| `working-directory` | `.` | folder to run in; the paths below are relative to it. A symbolic link or junction inside the checkout is refused (exit 2) |
+| `working-directory` | `.` | folder to run in; the paths below are relative to it. A symbolic link or junction inside the checkout is refused (exit 2), checked before the audit step enters the folder; a folder that does not exist is also exit 2 |
 | `version` | the tool released with this action version | tool version to install; a newer tool can change the verdict, so the default does not follow NuGet |
 | `config` | `xamlkeys.config.json` in `root` | config file |
 | `baseline` | none | ratchet file: only findings outside it are reported. A path through a symbolic link or junction inside the checkout is refused (exit 2) |
