@@ -9,6 +9,10 @@ see [ROADMAP.md](ROADMAP.md) for the freeze checklist.
 
 ## Unreleased
 
+### 共用畫面格式
+- 副本換成上游第 1.12 條那一版：`combination.platform` 多收 `linux`，控制項可以帶 `enabled`（量的時候停不停用）。
+  這支工具讀到 `enabled` 就略過（名稱、字寬、資源查找跟能不能按無關），判定不變；沒有這兩樣的畫面資料結果完全相同。
+
 ### Upgrading
 - **Action：`working-directory` 進不去（資料夾不存在）改成錯誤註記，最後的 Enforce gate 那一步 exit 2**，
   跟穿過連結同一條路。以前是 runner 自己切不進去、Run audit 那一步直接失敗。

@@ -97,7 +97,8 @@
     "platform": {
       "enum": [
         "windows",
-        "macos"
+        "macos",
+        "linux"
       ]
     },
     "relativePath": {
@@ -708,6 +709,10 @@
         },
         "focus": { "$ref": "#/$defs/focus" },
         "colourMeasurement": { "$ref": "#/$defs/colourMeasurement" },
+        "enabled": {
+          "description": "Whether the control could be operated when it was measured (format rule 1.12): false = disabled at run time, true = enabled. Leave it out when the exporter did not read it; a consumer then treats the control as enabled, which is the strict side. It is an observation of the running app, not a policy -- XamlContrast skips the contrast of a control measured as disabled (WCAG 1.4.3 does not ask it of inactive components) and always prints how many it skipped. It does not count as the one measurement a control must carry (see anyOf below): on its own it gives no tool anything to judge.",
+          "type": "boolean"
+        },
         "foreground": {
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$"
