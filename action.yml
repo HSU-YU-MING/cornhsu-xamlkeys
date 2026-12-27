@@ -19,7 +19,7 @@ inputs:
     required: false
     default: '.'
   working-directory:
-    description: 'Directory to run in (`root`, `config` and `baseline` are resolved relative to it). It must not be, or go through, a symbolic link or junction inside the checkout (exit 2)'
+    description: 'Directory to run in (`root`, `config` and `baseline` are resolved relative to it). It must exist, and must not be, or go through, a symbolic link or junction inside the checkout (exit 2)'
     required: false
     default: '.'
   version:
@@ -98,33 +98,10 @@ runs:
         for pair in "config=$XK_CONFIG" "baseline=$XK_BASELINE"; do
           case "${pair#*=}" in -*) refuse "${pair%%=*} must not start with '-' (write ./-name for such a path)" ;; esac
         done
-        # working-directory 是（或穿過）checkout 裡的符號連結／接合點時拒收（2026-12-26 攻擊面分析 F304）：
-        # PR 可以把那個資料夾換成連結，Run audit 那一步就在連結指到的地方跑 —— 作業系統給 CLI 的目前目錄是實體路徑，
-        # CLI 自己的檢查（掃描根、--baseline 在目前目錄或 checkout 裡穿過連結就 exit 2）認不出它是從 checkout 連出去的。
-        # 所以在這裡（目前目錄是 workspace）逐段查。只查 checkout 裡的那幾段：相對路徑，或 workspace 底下的絕對路徑；外面的照舊。
-        wd=$(printf '%s' "$XK_WORKDIR" | tr '\\' '/')
-        ws=$(printf '%s' "${GITHUB_WORKSPACE:-}" | tr '\\' '/')
-        if [ -n "$ws" ]; then case "$wd/" in "$ws"/*) wd=${wd#"$ws"}; wd=${wd#/} ;; esac; fi
-        case "$wd" in
-          /* | [A-Za-z]:*) ;;
-          *)
-            p=.
-            depth=0
-            IFS=/ read -r -a parts <<< "$wd"
-            for seg in "${parts[@]}"; do
-              case "$seg" in
-                '' | .) continue ;;
-                ..) p="$p/.."; depth=$((depth - 1)); continue ;;
-              esac
-              p="$p/$seg"
-              depth=$((depth + 1))
-              if [ "$depth" -gt 0 ] && [ -L "$p" ]; then
-                refuse "working-directory must not be, or go through, a symbolic link or junction inside the checkout"
-                break
-              fi
-            done
-            ;;
-        esac
+        # working-directory 穿過 checkout 裡的連結（2026-12-26 攻擊面分析 F304）不在這裡查，在 Run audit 開頭查 ——
+        # 0.8.0 在這裡查，但只認相對路徑與照字面（分大小寫）落在 workspace 底下的絕對路徑：Windows 上寫成 d:\… 或 /d/…
+        # 就整段跳過，而 Run audit 那一步的 working-directory: 讓 runner 在任何檢查之前就跟著連結切進去。
+        # 現在只有一道，形狀照 XamlContrast（見 Run audit 的註解）
         case "$XK_FAIL_ON" in
           '' | warn | fail) ;;
           *) refuse "fail-on must be 'fail', 'warn' or empty (the config file's failOn, else fail)" ;;
@@ -186,7 +163,9 @@ runs:
     - name: Run audit
       id: audit
       shell: bash
-      working-directory: ${{ inputs.working-directory }}
+      # ⚠ 刻意不寫 working-directory:。寫了的話 runner 在跑這段腳本**之前**就切進那個資料夾 ——
+      #   連結檢查變成「先用、後查」：連結指到網路分享時，Windows runner 在檢查之前就已經連出去、交出憑證了
+      #   （XamlContrast 2.6.0 發版後的自動安全審查，四件套同一個洞）。所以這一步從 workspace 開始跑，查完才自己 cd 進去
       env:
         XK_ROOT: ${{ inputs.root }}
         XK_CONFIG: ${{ inputs.config }}
@@ -194,8 +173,52 @@ runs:
         XK_FAIL_ON: ${{ inputs.fail-on }}
         XK_MIN_COVERAGE: ${{ inputs.min-coverage }}
         XK_SARIF: ${{ inputs.sarif }}
+        XK_WORKDIR: ${{ inputs.working-directory }}
       run: |
         set +e
+        # working-directory 路上有連結（2026-12-26 攻擊面分析 F304）：PR 可以把那個資料夾換成連結，整次掃描就從連結的目標開始，
+        # 而 CLI 啟動時目前目錄已經是解析過的路徑，看不出來 —— 所以在這裡、從 workspace 往內逐層問 -L（不跟著連結；Git Bash 也認 junction）。
+        # 拒絕 = 不跑稽核、exit=2 交給最後的 Enforce gate，中間那幾步照「CLI exit 2、沒有報告」的路走。
+        # 排在 ::stop-commands:: 之前，註記才會生效；內容是固定字串加一個路徑。
+        # 路徑逐段照字面走：''、. 略過，.. 退一層 —— 退之前走過的每一段在 workspace 裡都已確認不是連結，所以照字面退一層就是實際那一層。
+        # 絕對路徑（workflow 裡寫 github.workspace 加 /app 是常見寫法）從它自己的根開始走；不論怎麼寫，只要走到的那一段落在
+        # workspace 裡就問 -L（外面是跑的機器自己的，不歸被掃的分支管）。Windows、macOS 的路徑不分大小寫，比前綴時也不分。
+        # 整段照 XamlContrast 的 Run audit，改的時候兩邊一起改
+        if [ -n "${GITHUB_WORKSPACE:-}" ] && [ -n "$XK_WORKDIR" ]; then
+          fold() { case "${RUNNER_OS:-}" in Windows|macOS) printf '%s' "$1" | tr '[:upper:]' '[:lower:]' ;; *) printf '%s' "$1" ;; esac; }
+          ws=${GITHUB_WORKSPACE//\\//}
+          while [ "${ws//\/\//}" != "$ws" ]; do ws=${ws//\/\//\/}; done
+          ws=${ws%/}; wsf=$(fold "$ws")
+          wd=${XK_WORKDIR//\\//}
+          # Git Bash 的 /d/a/… 與 runner 給的 D:\a\… 是同一個地方
+          if [ "${RUNNER_OS:-}" = "Windows" ]; then case "$wd" in /[A-Za-z]|/[A-Za-z]/*) wd="${wd:1:1}:${wd:2}" ;; esac; fi
+          case "$wd" in
+            [A-Za-z]:*) p=${wd%%/*}; [ "$p" = "$wd" ] && rest= || rest=${wd#*/} ;;
+            /*) p=; rest=$wd ;;
+            *) p=$ws; rest=$wd ;;
+          esac
+          IFS='/' read -ra parts <<< "$rest"
+          for part in "${parts[@]}"; do
+            case "$part" in
+              ''|.) continue ;;
+              ..) p=${p%/*}; continue ;;
+            esac
+            p="$p/$part"
+            pf=$(fold "$p")
+            case "$pf" in "$wsf"/*) ;; *) continue ;; esac
+            if [ -L "$p" ]; then
+              echo "::error title=XamlKeys::working-directory goes through a symbolic link or junction (${p:$((${#ws} + 1))}) — the audit does not follow links; give the real folder as working-directory"
+              echo "exit=2" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+        fi
+        # 查完才進去（見這一步開頭的註解）。進不去（資料夾不存在）跟連結一樣走 exit=2，交給最後的 Enforce gate
+        if [ -n "$XK_WORKDIR" ] && ! cd -- "$XK_WORKDIR"; then
+          echo "::error title=XamlKeys::working-directory does not exist or cannot be entered"
+          echo "exit=2" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
         args=(--json "$RUNNER_TEMP/xamlkeys-report.json")
         # Markdown 報告：PR 留言與 artifact 用（comment: false 也照產，artifact 裡看得到總覽）
         args+=(--md "$RUNNER_TEMP/xamlkeys-report.md")
