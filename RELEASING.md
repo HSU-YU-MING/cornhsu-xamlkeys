@@ -24,15 +24,14 @@
 2. `dotnet test XamlKeys.slnx` 全綠
 3. `scripts/verify-readme-sample.ps1` 綠 —— 動過 console 輸出就會紅，確認新輸出正確後跑 `-Update`；
    `scripts/verify-screen-sample.ps1` 綠 —— 兩份 README 的畫面查找示範輸出（`--screen` 那個入口）
-4. `scripts/verify-baselines.ps1` 綠 —— 自家三個專案的結果沒有無聲變動（CI 不跑這一支）
-5. `bash scripts/verify-readme-facts.sh` 綠 —— 兩份 README 的 Action 範例釘的版本（`@vX.Y.Z` 與 `version: X.Y.Z`）
+4. `bash scripts/verify-readme-facts.sh` 綠 —— 兩份 README 的 Action 範例釘的版本（`@vX.Y.Z` 與 `version: X.Y.Z`）
    要等於 CHANGELOG 最新的版本段落。CHANGELOG 加了新版本段落之後跑 `--update` 重貼（CI 也會擋；
    0.x 沒有移動 tag，使用者釘的就是這個版本，忘了改等於使用者永遠拿不到新版）；
    `bash scripts/verify-shared-format.sh` 綠 —— 共用畫面格式跟上游逐位元組相同；
    `dotnet format XamlKeys.slnx --verify-no-changes` 綠（CI 的 format job）
-6. **動到解析或判定規則時，外部專案比對要再跑一次**（下一節），`corpus-compare.mjs` 要綠
-7. 相依升版或增減時，`THIRD-PARTY-NOTICES.md` 要跟著改
-8. 推 tag：
+5. **動到解析或判定規則時，外部專案比對要再跑一次**（下一節），`corpus-compare.mjs` 要綠
+6. 相依升版或增減時，`THIRD-PARTY-NOTICES.md` 要跟著改
+7. 推 tag：
 
 ```bash
 git tag v0.1.0
@@ -41,8 +40,8 @@ git push origin v0.1.0
 
 ## 外部專案比對（規則變動時）
 
-自家三個專案**全部是 WPF 應用程式**，測不到函式庫、pack URI、ThemeDictionaries、WinUI
-那幾類缺陷。`verify-baselines.ps1` 守不到它們。
+維護者自己的專案**全部是 WPF 應用程式**，測不到函式庫、pack URI、ThemeDictionaries、WinUI
+那幾類缺陷。
 
 語料清單在 `docs/corpus.tsv`：每個公開專案一列，**釘死 commit**，並記著上一次的 XAML 檔數、finding 總數、
 gate（fail 級）筆數、合併邊的總數與解析得到的數，以及 CLI 的退出碼。兩支腳本照它跑：

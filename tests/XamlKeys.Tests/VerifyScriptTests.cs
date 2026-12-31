@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace XamlKeys.Tests;
 
 /// <summary>
-/// 本機驗證腳本自己的假綠燈（2026-12-24 稽核）。這些腳本守 README 的示範輸出與維護者專案的基準線，
+/// 本機驗證腳本自己的假綠燈（2026-12-24 稽核）。這些腳本守 README 的示範輸出，
 /// 它們自己比錯了，守的東西就跟著失效。
 /// </summary>
 public class VerifyScriptTests
@@ -16,7 +16,6 @@ public class VerifyScriptTests
     [Theory]
     [InlineData("verify-readme-sample.ps1")]
     [InlineData("verify-screen-sample.ps1")]
-    [InlineData("verify-baselines.ps1")]
     public void The_output_comparison_is_case_sensitive(string script)
     {
         var lines = Script(script).Split('\n')
@@ -82,11 +81,9 @@ public class VerifyScriptTests
     }
 
     // 本機驗證清單要跟 CI 對齊（2026-12-24 稽核：verify-screen-sample.ps1 在 CI 跑、三份文件都沒列）。
-    // ci.yml 跑的每一支 scripts/verify-* 與 dotnet format，都要出現在三份文件的清單裡。
+    // ci.yml 跑的每一支 scripts/verify-* 與 dotnet format，都要出現在這兩份文件的清單裡。
     [Theory]
     [InlineData("CONTRIBUTING.md")]
-    [InlineData("CLAUDE.md")]
-    [InlineData("AGENTS.md")]
     [InlineData("RELEASING.md")]
     public void The_local_verification_list_names_everything_ci_runs(string doc)
     {
@@ -97,20 +94,5 @@ public class VerifyScriptTests
         var text = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, doc));
         Assert.All(scripts, s => Assert.Contains(s, text, StringComparison.Ordinal));
         Assert.Contains("dotnet format XamlKeys.slnx --verify-no-changes", text, StringComparison.Ordinal);
-    }
-
-    // verify-baselines：工具跑掛（exit 2、沒寫 JSON）時不能去比 %TEMP% 裡上一輪的舊報告；三個專案都找不到時不能 exit 0。
-    [Fact]
-    public void Verify_baselines_does_not_compare_a_stale_report_or_pass_on_nothing()
-    {
-        var text = Script("verify-baselines.ps1");
-        var run = text.IndexOf("& dotnet $dll.FullName", StringComparison.Ordinal);
-        Assert.True(run > 0, "verify-baselines.ps1 no longer runs the tool this way -- update this test");
-
-        var before = text[..run];
-        var after = text[run..];
-        Assert.Contains("Remove-Item -LiteralPath $out", before[before.LastIndexOf("foreach", StringComparison.Ordinal)..], StringComparison.Ordinal);
-        Assert.Matches(@"\$code = \$LASTEXITCODE", after);
-        Assert.Matches(@"if \(\$checked -eq 0\)[^\n]*\n[^\n]*\n\s*exit 1", text);
     }
 }
