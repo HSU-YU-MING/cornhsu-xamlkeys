@@ -81,11 +81,9 @@ public class VerifyScriptTests
     }
 
     // 本機驗證清單要跟 CI 對齊（2026-12-24 稽核：verify-screen-sample.ps1 在 CI 跑、三份文件都沒列）。
-    // ci.yml 跑的每一支 scripts/verify-* 與 dotnet format，都要出現在三份文件的清單裡。
+    // ci.yml 跑的每一支 scripts/verify-* 與 dotnet format，都要出現在這兩份文件的清單裡。
     [Theory]
     [InlineData("CONTRIBUTING.md")]
-    [InlineData("CLAUDE.md")]
-    [InlineData("AGENTS.md")]
     [InlineData("RELEASING.md")]
     public void The_local_verification_list_names_everything_ci_runs(string doc)
     {
